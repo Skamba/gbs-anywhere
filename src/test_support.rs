@@ -1,6 +1,8 @@
 //! Helpers shared by the tests.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// A path of its own under the system's temp directory, not created:
 /// `gbs-anywhere-<name>-<uuid>`, so tests running side by side (and runs

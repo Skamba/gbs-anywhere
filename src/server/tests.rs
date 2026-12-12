@@ -545,6 +545,28 @@ async fn each_start_has_its_own_boot_id() {
 }
 
 #[tokio::test]
+async fn delayed_manual_actions_leave_the_next_shot_running() {
+    let base = start().await;
+    let post = reqwest::Method::POST;
+    let start_url = format!("{base}/api/shot/start");
+    let (_, first) = call(post.clone(), start_url.clone(), None).await;
+    let old = first["shot"]["id"].as_str().unwrap();
+    let abort = format!("{base}/api/shot/abort?shot_id={old}");
+    assert_eq!(call(post.clone(), abort.clone(), None).await.0, 200);
+    let (_, next) = call(post.clone(), start_url, None).await;
+    let current = next["shot"]["id"].as_str().unwrap();
+    assert_ne!(old, current);
+    let result = |id: &str| format!("{base}/api/shot/result?shot_id={id}");
+    let body = Some(json!({"time_s": 28, "weight_g": 36}));
+    for (url, input) in [(abort, None), (result(old), body.clone())] {
+        let (status, reply) = call(post.clone(), url, input).await;
+        assert_eq!(status, 409);
+        assert_eq!(reply["code"], "shot_ended");
+    }
+    assert_eq!(call(post, result(current), body).await.0, 200);
+}
+
+#[tokio::test]
 async fn control_api_rejects_what_it_cannot_do() {
     let base = start().await;
     let post = reqwest::Method::POST;

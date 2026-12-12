@@ -39,6 +39,10 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
 
 ### Fixed
 
+- A delayed result or abort in the app can no longer end the next shot (#92).
+- Manual entry flags invalid times and weights and keeps them for correction (#93).
+- The app resumes live updates after a stalled state or events request (#94).
+
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
   doing nothing (also right after GitHub could not be reached). `update` in

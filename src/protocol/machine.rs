@@ -380,6 +380,7 @@ pub struct Machine {
     last_grind: Option<GrindResult>,
     events: VecDeque<EventRecord>,
     seq: u64,
+    pub(crate) shot_start_seq: u64,
 }
 
 impl Machine {
@@ -395,6 +396,7 @@ impl Machine {
             last_grind: None,
             events: VecDeque::new(),
             seq: 0,
+            shot_start_seq: 0,
         }
     }
 
@@ -668,6 +670,7 @@ impl Machine {
                 human_action,
             },
         );
+        self.shot_start_seq = self.seq;
     }
 
     fn abort_shot(&mut self, now: Instant, since: Instant, cause: AbortCause) {

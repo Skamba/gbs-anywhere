@@ -414,6 +414,13 @@ there turns on the control address the image and the package turn off:
 Without Docker you can also type the shot into the console: `30 36` means
 30 s, 36 g. `h` lists the other commands.
 
+For manual entry, use seconds and grams with a decimal point or comma
+(for example, 28.5 or 28,5). Leave weight blank to use the recipe weight.
+If a new shot starts, the app keeps the weight and clears the time. A late
+result or abort for the previous shot leaves the new one running.
+If the server stops answering, the app marks the connection offline after
+a state request times out and keeps trying automatically.
+
 ## Control API
 
 Scripts and other front ends can use the app's JSON API on the same port,
@@ -425,6 +432,11 @@ restarts, which `server.boot_id` in `/api/state` tells). All routes are listed i
 `GET /api/state` comes in groups (`shot`, `grinder`, `machine`,
 `integrations`, `settings`, `update`, `server`), and an error replies
 `{"error":"<sentence>","code":"<code>"}`, with a fixed `code` to match on.
+To target a specific shot, take `shot.id` from the running state and append
+`?shot_id=ID` to `/api/shot/result` or `/api/shot/abort`. The server returns
+HTTP 409 with `shot_ended` if that shot has ended. Without the parameter
+the action applies to whichever shot is running.
+
 The same goes for the rest: match on the codes (`code`, `cause`, `kind`,
 `state`, `phase`, and `problem_cause` for an E65/E80 link's last problem);
 `reason`, `detail`, `problem` and `error` are English words for people.
