@@ -33,8 +33,8 @@
 //! | GET | `/api/log/stream` | new log lines, live, as server-sent events (`log`), each as in `/api/log` with its `age_ms` as it is sent; `Last-Event-ID` (or else `?after=N`) sends the missed ones first |
 //! | GET | `/api/events?after=N` | events with `seq > N`, each with its `kind` (see [below](#get-apievents)) |
 //! | GET | `/api/events/stream` | the same, live, as server-sent events named by `kind`, each with its `seq` as the event `id`, none skipped; `Last-Event-ID` (or else `?after=N`) sends the missed ones still kept first, all of them for an `N` beyond the last event; numbers start over when the server restarts, so a client that follows across restarts compares `server.boot_id` in `/api/state` |
-//! | POST | `/api/shot/result` | `{"time_s":30,"weight_g":36}` (or `time_ms`) — ends the shot with these numbers; without a weight, the recipe's |
-//! | POST | `/api/shot/abort` | ends the shot as a user abort (grinder skips it) |
+//! | POST | `/api/shot/result[?shot_id=ID]` | `{"time_s":30,"weight_g":36}` (or `time_ms`) — ends the shot with these numbers; without a weight, the recipe's |
+//! | POST | `/api/shot/abort[?shot_id=ID]` | ends the shot as a user abort (grinder skips it) |
 //! | POST | `/api/shot/start` | starts a shot without a grinder request (an E64 WS sees a flush; an E65/E80 nothing) |
 //! | POST | `/api/machine` | patch the `ON`-state mako fields, e.g. `{"TANK_LEVEL":0}` |
 //! | POST | `/api/grinder/pairing` | `{"pairing_id":1234}` — the pairing ID an E65/E80 grinder shows, only while the link asks for it (see [below](#post-apigrinderpairing)) |
@@ -47,9 +47,12 @@
 //!
 //! ## GET /api/state
 //!
+//! With the optional `shot_id` query parameter, result and abort return 409
+//! (`shot_ended`) unless that shot is still running. Use the complete `shot.id`.
+//!
 //! Everything, by group:
 //!
-//! * `shot`: its `phase` (`ready`, `running`, `finishing`); while running, `requested_by_grinder` and `phase_age_ms` (how long it has run); while finishing, `result` and `aborted`; and the `last` result.
+//! * `shot`: its `phase` (`ready`, `running`, `finishing`); while running, `id` (unique across restarts), `requested_by_grinder` and `phase_age_ms` (how long it has run); while finishing, `result` and `aborted`; and the `last` result.
 //! * `grinder`: the link: `peer`, `polls`, `requests`, `last_poll_age_ms`, and `wifi` for an E65/E80 (see `grinder.wifi` below).
 //! * `grinder.last_grind`: `target_weight_g`, `filter`, `raw`.
 //! * `grinder.grind_blocked`: `cause`, e.g. `machine_tank_empty`, and `grinder_message`, what the grinder shows, in English.
@@ -145,7 +148,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::protocol::machine::EventRecord;
-use crate::protocol::{MachineError, MakoState, Phase, ShotResult};
+use crate::protocol::{Machine, MachineError, MakoState, Phase, ShotResult};
 use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -221,6 +224,7 @@ pub fn state_json(x: &Server) -> Value {
             // How long the shot has run, for a timer that does not depend
             // on the phone's clock.
             if let Phase::Running { since, .. } = phase {
+                o.insert("id".into(), json!(shot_id(x, m)));
                 let age = now.saturating_duration_since(since).as_millis();
                 o.insert("phase_age_ms".into(), json!(age as u64));
             }
@@ -747,16 +751,51 @@ impl ShotInput {
     }
 }
 
-async fn shot_result(State(x): State<Arc<Server>>, Body(input): Body<ShotInput>) -> Response {
+fn shot_id(x: &Server, m: &Machine) -> String {
+    format!("{}:{}", x.boot_id(), m.shot_start_seq)
+}
+
+#[derive(Deserialize)]
+struct ShotTarget {
+    shot_id: Option<String>,
+}
+
+impl ShotTarget {
+    /// Check and act under the same lock so a replacement cannot slip between them.
+    fn apply(
+        self,
+        x: &Server,
+        action: impl FnOnce(&mut Machine, Instant) -> Result<(), MachineError>,
+    ) -> Response {
+        let reply = x.with(|m, now| {
+            if let Some(id) = self.shot_id
+                && (!matches!(m.phase(now), Phase::Running { .. }) || id != shot_id(x, m))
+            {
+                return None;
+            }
+            Some(action(m, now))
+        });
+        match reply {
+            Some(result) => machine_reply(result, x),
+            None => error(StatusCode::CONFLICT, "shot_ended", "That shot has ended."),
+        }
+    }
+}
+
+async fn shot_result(
+    State(x): State<Arc<Server>>,
+    Params(target): Params<ShotTarget>,
+    Body(input): Body<ShotInput>,
+) -> Response {
     let result = match input.into_result() {
         Ok(r) => r,
         Err(e) => return error(StatusCode::BAD_REQUEST, "shot_result_invalid", e),
     };
-    machine_reply(x.with(|m, now| m.report_shot(now, result)), &x)
+    target.apply(&x, |m, now| m.report_shot(now, result))
 }
 
-async fn shot_abort(State(x): State<Arc<Server>>) -> Response {
-    machine_reply(x.with(|m, now| m.abort(now)), &x)
+async fn shot_abort(State(x): State<Arc<Server>>, Params(target): Params<ShotTarget>) -> Response {
+    target.apply(&x, Machine::abort)
 }
 
 async fn shot_start(State(x): State<Arc<Server>>) -> Response {

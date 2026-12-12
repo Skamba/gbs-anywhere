@@ -256,7 +256,12 @@
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
   const sentence = (s) => { s = cap(String(s || "").trim()); return s && !/[.!?]$/.test(s) ? s + "." : s; };
   const pad2 = (n) => String(n).padStart(2, "0");
-  const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : NaN; };
+  function measurement(value) {
+    const text = value.trim();
+    if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(text)) return null;
+    const n = Number(text.replace(",", "."));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
   /** 28.5 (28,5 in German): one decimal. */
   const secs = (s) => fmt.one.format(Math.round(s * 10) / 10);
   /** A measured weight: 39.5. */
@@ -305,6 +310,15 @@
    *  `request_failed` when no answer came (the server restarts, the WiFi
    *  dropped), `request_status` for an answer without the API's error
    *  body. */
+  // Bound both the response and its body. Writes and event streams have
+  // separate lifetimes and never use this deadline.
+  async function poll(path) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try { return await api(path, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+  }
+
   async function api(path, opts) {
     const init = Object.assign({ cache: "no-store" }, opts || {});
     if (init.body) init.headers = { "content-type": "application/json" };
@@ -312,7 +326,9 @@
     try { r = await fetch(path, init); }
     catch (_) { throw apiError("request_failed", "", 0); }
     let body = null;
-    try { body = await r.json(); } catch (_) {}
+    try { body = await r.json(); } catch (_) {
+      if (init.signal) throw apiError("request_failed", "", 0);
+    }
     if (!r.ok) {
       const ok = !!body && typeof body === "object";
       const code = ok && typeof body.code === "string" ? body.code : "request_status";
@@ -361,7 +377,7 @@
     // (sysPref), and the stop it opened for by itself (sysStop, see stopOf).
     sysOpen: false, sysPref: false, sysStop: null,
     pill: null,                  // the pill's label and short label, for a resize
-    // The running brew (brewOf; undefined until the Start tab first
+    // The running brew (undefined until the Start tab first
     // rendered), whether step 2 shows the fields for it, and whether no
     // integration reported it in time.
     brew: undefined, typeIn: false, missed: false,
@@ -885,15 +901,6 @@
   /** "the La Marzocco cloud and the Half Decent Scale", from integrations. */
   const theTitles = (live) => joinList(live.map((i) => t("start.integrationName", { title: i.title })));
 
-  /** The brew that runs, as the server numbers its start event: "?" while
-   *  that event is not in yet, null while none runs. With the server's
-   *  boot_id, as its numbers start over when it restarts. */
-  function brewOf(f) {
-    if (f.sc !== "running") return null;
-    const s = f.started;
-    return S.server.boot_id + ":" + (s && !(f.outcome && f.outcome.seq > s.seq) ? s.seq : "?");
-  }
-
   // The Start tab renders in four parts: what the state says (planStart),
   // the page's own state that follows it (applyStart), what happens once
   // per brew (brewStarted), and the page itself (drawStart).
@@ -913,7 +920,7 @@
     if (stop && sys.def.step1 === "wait") plan = [["wait", "badge.waiting"], ...plan.slice(1)];
     else if (stop && ["ready", "done", "error", "aborted"].includes(f.sc)) plan = [[sys.tone === "warn" ? "warn" : "error", "badge.blocked"], ...plan.slice(1)];
     else if (f.sc === "ready" && sys.def.step1 === "wait") plan = [["wait", "badge.waiting"], ["none", ""], ["none", ""]];
-    return { f, sys, stop, plan, brew: brewOf(f), r: reporters(), tg: targets() };
+    return { f, sys, stop, plan, brew: S.shot.id ?? null, r: reporters(), tg: targets() };
   }
 
   /** The page's own state for plan `p`: System status open or closed, the
@@ -922,11 +929,8 @@
   function applyStart(p) {
     const { f, r, stop } = p;
     followStop(stop);
-    // A new brew: also one that started and another that followed it while
-    // the page was away (a phone asleep). Its start event coming in after
-    // the state is the same brew.
-    const was = ui.brew;
-    const same = p.brew === was || (p.brew !== null && was != null && was.endsWith(":?") && p.brew.split(":")[0] === was.split(":")[0]);
+    // The state identifies the brew even when its start event is still on the way.
+    const same = p.brew === ui.brew;
     ui.brew = p.brew;
     if (!same) ui.typeIn = ui.missed = false;
     // Step 2 shows the fields to type the shot in when no integration can
@@ -1183,13 +1187,23 @@
   }
 
   // Manual entry: the default flow without an integration.
+  function manualInput() {
+    const time = measurement($("f-time").value);
+    const weight = $("f-weight").value.trim();
+    if (!time) return { field: "f-time", error: t("start.form.enterTime") };
+    if (!weight) return { shot: { time_s: time } };
+    const grams = measurement(weight);
+    if (!grams) return { field: "f-weight", error: t("start.form.enterWeight") };
+    return { shot: { time_s: time, weight_g: grams } };
+  }
   function setHint(message, warn) {
     const h = $("form-hint");
-    const typed = num($("f-time").value);
-    const ok = isFinite(typed) && typed > 0;
-    $("send").disabled = !ok || busy;
+    const { shot, error } = manualInput();
+    $("send").disabled = !shot || busy;
+    if (!message && error && $("f-time").value.trim()) { message = error; warn = true; }
     let text = message || "", isWarn = !!warn;
-    if (!message && ok) {
+    if (!message && shot) {
+      const typed = shot.time_s;
       // No warning before the state (and with it the limits) is in.
       const range = grinderRange(), limit = (ms) => ({ limit: fmt.upToOne.format(ms / 1000) });
       if (range && typed * 1000 <= range.min_ms) { text = tv("start.form.tooShort", limit(range.min_ms)); isWarn = true; }
@@ -1199,30 +1213,34 @@
     h.hidden = !text;
   }
   let busy = false;
+  $("f-weight").addEventListener("input", () => setHint());
   $("f-time").addEventListener("input", () => setHint());
   $("f-time").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("f-weight").focus(); } });
   $("shot-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (busy) return;
-    const secsTyped = num($("f-time").value), w = num($("f-weight").value);
-    if (!isFinite(secsTyped) || secsTyped <= 0) { setHint(t("start.form.enterTime"), true); $("f-time").focus(); return; }
+    if (busy || !ui.brew) return;
+    const { shot, field, error } = manualInput();
+    if (error) { setHint(error, true); $(field).focus(); return; }
     busy = true; $("send").disabled = true;
     try {
-      // Without a weight the server uses the recipe's; it never sends 0 g.
-      const shot = w > 0 ? { time_s: secsTyped, weight_g: w } : { time_s: secsTyped };
-      await api("/api/shot/result", { method: "POST", body: JSON.stringify(shot) });
+      await api("/api/shot/result?shot_id=" + encodeURIComponent(ui.brew), { method: "POST", body: JSON.stringify(shot) });
       if (document.activeElement) document.activeElement.blur();
       busy = false;
       setHint();
       await tick();
     } catch (err) {
       busy = false;
-      setHint(t("start.form.notSent", { error: errorText(err) }), true);
+      if (err.code === "shot_ended") {
+        setHint();
+        openSheet({ title: errorText(err), body: [], actions: [{ label: t("common.ok"), cls: "s-plain", run: closeSheet }] });
+        tick();
+      } else setHint(t("start.form.notSent", { error: errorText(err) }), true);
     }
   });
   for (const b of document.querySelectorAll("[data-abort]")) {
     b.addEventListener("click", () => {
-      if (busy) return;
+      if (busy || !ui.brew) return;
+      const shotId = ui.brew;
       openSheet({
         title: t("start.abort.title"),
         body: [el("p", { class: "body-text", text: t("start.abort.text") })],
@@ -1231,7 +1249,7 @@
           { label: t("start.step2.abort"), cls: "s-danger", run: async (btn) => {
             btn.disabled = true;
             try {
-              await api("/api/shot/abort", { method: "POST" });
+              await api("/api/shot/abort?shot_id=" + encodeURIComponent(shotId), { method: "POST" });
               closeSheet();
               tick();
             } catch (err) { sheetError(t("start.abort.failed", { error: errorText(err) })); btn.disabled = false; }
@@ -3950,7 +3968,7 @@
   async function refresh() {
     let st;
     const gen = settingsGen;
-    try { st = await api("/api/state"); }
+    try { st = await poll("/api/state"); }
     catch (_) { if (online) offlineSince = Date.now(); online = false; renderAll(); return; }
     online = true;
     // A server from before the names were grouped (0.2.1) has its version
@@ -3986,7 +4004,7 @@
     let caughtUp = st.server.last_event_seq === lastSeq;
     if (!caughtUp) {
       try {
-        const fresh = await api("/api/events?after=" + lastSeq);
+        const fresh = await poll("/api/events?after=" + lastSeq);
         if (Array.isArray(fresh)) {
           for (const e of fresh) {
             if (e.seq <= lastSeq) continue;
