@@ -64,7 +64,9 @@ seconds later.
   awake, so gbs-anywhere only connects while the grinder waits for the
   shot, until it is reported. If the scale is off by then, turn it on:
   gbs-anywhere looks for it every few seconds while the grinder waits and
-  watches the shot without the tare.
+  watches the shot without the tare, once the weight has been steady for
+  3 s. A scale found while coffee is already flowing reports nothing for
+  that shot (type it in the app), rather than the rest of it as all of it.
 - Up to four apps can read the scale at once.
 
 ## Official logo

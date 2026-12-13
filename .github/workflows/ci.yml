@@ -1,13 +1,16 @@
-# Formatting, lints, docs and tests on every push and pull request, and a
-# build with the oldest Rust Cargo.toml allows. The image workflow only
-# builds the release binary; this is what checks the code. Actions are
-# pinned to a commit, as in image.yml.
+# Formatting, lints, docs and tests on every push and pull request, a
+# build with the oldest Rust Cargo.toml allows, and Cargo.lock against the
+# RustSec advisories (also each Monday, for advisories that come out
+# between pushes). The image workflow only builds the release binary; this
+# is what checks the code. Actions are pinned to a commit, as in image.yml.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -19,10 +22,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_AUDIT: 0.23.0
 
 jobs:
   # The `main` ruleset requires this job by name; rename both together.
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +47,7 @@ jobs:
   # The oldest Rust that `rust-version` in Cargo.toml promises; next to
   # `test` so that it doesn't make the other checks wait.
   msrv:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,3 +63,28 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: cargo check --all-targets --locked
+
+  # Fails on a crate in Cargo.lock with a RustSec vulnerability; yanked and
+  # unmaintained crates are listed as warnings. Not required for merging,
+  # since an advisory can come out for a crate the change didn't touch.
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built once per version and kept; cargo install does nothing when
+      # this version is there already. From / so that rust-toolchain.toml
+      # doesn't apply, as in packaging/build-release.sh.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/tools
+          key: cargo-audit-${{ env.CARGO_AUDIT }}-${{ runner.os }}
+      - name: Install cargo-audit
+        run: |
+          (cd / && cargo install cargo-audit --version "$CARGO_AUDIT" --locked \
+            --no-default-features --root "$HOME/tools")
+          echo "$HOME/tools/bin" >> "$GITHUB_PATH"
+
+      # cargo-audit itself, not `cargo audit`, so that rustup doesn't
+      # install the toolchain from rust-toolchain.toml first.
+      - run: cargo-audit audit

@@ -83,6 +83,9 @@ cargo run -- -p 8089 --control off --no-stdin --config target/dev.json --update-
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked`,
   `cargo test --locked`, and the build with the minimum Rust version (see
   [Code conventions](#code-conventions)).
+  Its `audit` job checks `Cargo.lock` against the RustSec advisories, also
+  each Monday; it is not required for merging, but a vulnerable crate gets
+  updated (`cargo update -p <crate>`) before a release.
 - For page changes, open the page at phone width (about 390 px) in light and
   dark mode and look at the result. There is no JavaScript test suite, so
   also check by hand what reviews keep finding:

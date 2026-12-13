@@ -139,7 +139,7 @@ impl From<StoredShot> for Shot {
         let running_ms = s.running_ms.or_else(|| {
             let span = super::utc::seconds(&s.ended_at)?
                 .checked_sub(super::utc::seconds(&s.started_at)?)?;
-            Some(span * 1000)
+            span.checked_mul(1000)
         });
         Self {
             id: s.id,
@@ -1060,7 +1060,9 @@ mod tests {
             "at":"2026-10-11T10:00:00Z","ended_at":"2026-10-11T10:00:20Z",
             "kind":"aborted","time_s":null,"weight_g":null,
             "target_time_s":null,"target_weight_g":null,
-            "reason":"aborted by user"}]}"#;
+            "reason":"aborted by user"},{"id":"damaged",
+            "at":"2026-10-11T09:00:00Z","ended_at":"600000000000-01-01T00:00:00Z",
+            "kind":"aborted","reason":"aborted by user"}]}"#;
         std::fs::write(&path, older).unwrap();
         let h = History::default();
         h.use_file(&path).unwrap();
@@ -1071,6 +1073,7 @@ mod tests {
             [
                 ShotOutcome::Succeeded,
                 ShotOutcome::Failed,
+                ShotOutcome::Aborted,
                 ShotOutcome::Aborted
             ]
         );
@@ -1086,7 +1089,8 @@ mod tests {
         assert_eq!(shots[1].cause, Some(AbortCause::ShotTimedOut));
         // How long each ran, from its two times.
         let running: Vec<_> = shots.iter().map(|s| s.running_ms).collect();
-        assert_eq!(running, [Some(30_000), Some(180_000), Some(20_000)]);
+        // A date out of range in a damaged file: not known, and no panic.
+        assert_eq!(running, [Some(30_000), Some(180_000), Some(20_000), None]);
         assert_eq!(shots[0].integration_id, None, "not known for an older shot");
         // Written back with the names of now.
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -1096,7 +1100,10 @@ mod tests {
             .iter()
             .map(|s| s["outcome"].as_str().unwrap())
             .collect();
-        assert_eq!(saved_outcomes, ["succeeded", "failed", "aborted"]);
+        assert_eq!(
+            saved_outcomes,
+            ["succeeded", "failed", "aborted", "aborted"]
+        );
         let first = &saved["shots"][0];
         assert_eq!(first["in_grinder_range"], Value::Null);
         assert_eq!(

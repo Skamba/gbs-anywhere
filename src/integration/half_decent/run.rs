@@ -98,7 +98,9 @@ pub(crate) fn parse(text: &str) -> FromScale {
             FromScale::Reading(Reading { ms, grams })
         }
         (Some(_), _, _, Some(fw)) => {
-            FromScale::Firmware(fw.trim_start_matches("FW:").trim().to_owned())
+            // Shown on the card and logged: one line, and short.
+            let fw = fw.trim_start_matches("FW:").trim();
+            FromScale::Firmware(crate::server::logbook::printable(fw, 32))
         }
         _ => FromScale::Other,
     }
@@ -276,10 +278,12 @@ async fn watch(
         Detector::after_tare()
     } else {
         // Pressed while the scale was away: the shot may already be running.
-        Detector::new()
+        Detector::untared()
     }
     .expecting(recipe_weight(link));
     link.status.watching(settling());
+    // Readings must keep coming: other messages don't count.
+    let mut silent_from = tokio::time::Instant::now() + SILENCE;
     let ended = loop {
         let text = tokio::select! {
             next = brews.next() => {
@@ -293,7 +297,7 @@ async fn watch(
                 link.status.watching(settling());
                 continue;
             }
-            msg = tokio::time::timeout(SILENCE, ws.next()) => match msg {
+            msg = tokio::time::timeout_at(silent_from, ws.next()) => match msg {
                 Err(_) => bail!("the scale stopped sending readings"),
                 Ok(None) | Ok(Some(Ok(Message::Close(_)))) => {
                     bail!("the scale closed the connection")
@@ -301,22 +305,23 @@ async fn watch(
                 Ok(Some(Err(e))) => {
                     return Err(e).context("lost the connection to the scale");
                 }
-                Ok(Some(Ok(Message::Text(t)))) => t,
-                Ok(Some(Ok(_))) => continue,
+                Ok(Some(Ok(Message::Text(t)))) => Some(t),
+                Ok(Some(Ok(_))) => None,
             },
-        };
-        let r = match parse(&text) {
-            FromScale::Reading(r) => r,
-            FromScale::Firmware(fw) => {
-                link.status.subject(format!("{} · v{fw}", cfg.host));
-                continue;
-            }
-            FromScale::Other => continue,
         };
         if !link.waits_for(*brew) {
             // Typed on the phone, aborted or timed out.
             break true;
         }
+        let r = match text.as_deref().map(parse) {
+            Some(FromScale::Reading(r)) => r,
+            Some(FromScale::Firmware(fw)) => {
+                link.status.subject(format!("{} · v{fw}", cfg.host));
+                continue;
+            }
+            Some(FromScale::Other) | None => continue,
+        };
+        silent_from = tokio::time::Instant::now() + SILENCE;
         match detector.push(r) {
             Progress::Settling => link.status.watching(settling()),
             Progress::Ready => link.status.watching(ready()),
@@ -373,6 +378,15 @@ mod tests {
         );
         assert_eq!(parse("not json"), FromScale::Other);
         assert_eq!(parse(r#"{"grams":1.0}"#), FromScale::Other);
+        // A version that would make a log line of its own, or fill the card.
+        let FromScale::Firmware(fw) = parse(&format!(
+            r#"{{"type":"status","firmware_version":"FW: 3.1\nWARN forged{}"}}"#,
+            "x".repeat(1000)
+        )) else {
+            panic!("a firmware version");
+        };
+        assert!(!fw.contains('\n'), "{fw}");
+        assert!(fw.chars().count() <= 40, "{fw}");
     }
 
     fn reading(ms: u64, grams: f64) -> Message {
@@ -389,6 +403,12 @@ mod tests {
         tared: AtomicBool,
         /// Set to pour the shot on the open connection.
         go: AtomicBool,
+        /// Pour only from this far into the shot: the scale was found late.
+        late_s: AtomicU32,
+        /// Pour at 1 g/s for 36 s rather than at 2 g/s for 18 s.
+        slow: AtomicBool,
+        /// The whole shot has been sent.
+        poured: AtomicBool,
     }
 
     /// A scale on a local port with a 150 g cup on it. Each connection gets
@@ -431,12 +451,24 @@ mod tests {
                 },
                 _ = tokio::time::sleep(Duration::from_millis(50)) => {
                     if fake.go.load(Ordering::SeqCst) && poured.is_none() {
-                        for r in readings(ms + 100, 32.0, |t| espresso(t, 18.0, 2.0)) {
+                        // Untared, the cup still weighs.
+                        let cup = if fake.tared.load(Ordering::SeqCst) { 0.0 } else { 150.0 };
+                        let late = f64::from(fake.late_s.load(Ordering::SeqCst));
+                        let (flow_s, rate) = if fake.slow.load(Ordering::SeqCst) {
+                            (36.0, 1.0)
+                        } else {
+                            (18.0, 2.0)
+                        };
+                        let shot = readings(ms + 100, 50.0 - late, |t| {
+                            cup + espresso(t + late, flow_s, rate)
+                        });
+                        for r in shot {
                             if ws.send(reading(r.ms, r.grams)).await.is_err() {
                                 return;
                             }
                             (ms, poured) = (r.ms, Some(r.grams));
                         }
+                        fake.poured.store(true, Ordering::SeqCst);
                         continue;
                     }
                     ms += 100;
@@ -609,8 +641,9 @@ mod tests {
         tokio::spawn(fake_scale(listener, fake.clone()));
         tokio::spawn(run(l.clone(), Config { host }));
 
-        wait_for("watching", || {
-            l.status.snapshot().health == Health::Watching
+        // Untared, it measures only from a weight steady for 3 s.
+        wait_for("ready", || {
+            l.status.snapshot().detail_key == Some("half_decent.ready")
         })
         .await;
         fake.go.store(true, Ordering::SeqCst);
@@ -619,6 +652,70 @@ mod tests {
         assert!(!fake.tared.load(Ordering::SeqCst));
         let shot = l.status.snapshot().last_report.unwrap();
         assert!((i64::from(shot.time_ms) - 18_000).abs() <= 400, "{shot:?}");
+    }
+
+    #[tokio::test]
+    async fn a_scale_found_during_the_shot_reports_no_part_of_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let fake = Arc::new(Fake::default());
+        // 8 s into the shot, flowing at 1 g/s, when the scale is found.
+        fake.late_s.store(8, Ordering::SeqCst);
+        fake.slow.store(true, Ordering::SeqCst);
+        fake.go.store(true, Ordering::SeqCst);
+        let l = link();
+        knob_press(&l);
+        tokio::spawn(fake_scale(listener, fake.clone()));
+        tokio::spawn(run(l.clone(), Config { host }));
+        wait_for("the pour", || fake.poured.load(Ordering::SeqCst)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(l.status.snapshot().reports, 0, "the rest is not the shot");
+    }
+
+    #[tokio::test]
+    async fn the_watch_ends_with_the_brew_whatever_the_scale_sends() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let open = Arc::new(AtomicU32::new(0));
+        let count = open.clone();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            // Set up, a few readings, then only pings.
+            for _ in 0..2 {
+                let _ = ws.next().await;
+            }
+            for ms in 0..5 {
+                let _ = ws.send(reading(ms * 100 + 100, 0.0)).await;
+            }
+            loop {
+                tokio::select! {
+                    msg = ws.next() => match msg {
+                        Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                        _ => {}
+                    },
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                        if ws.send(Message::Ping(Vec::new().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            count.fetch_sub(1, Ordering::SeqCst);
+        });
+        let l = link();
+        knob_press(&l);
+        tokio::spawn(run(l.clone(), Config { host }));
+        wait_for("connected", || open.load(Ordering::SeqCst) == 1).await;
+        // Typed on the phone: the scale is let go at its next message.
+        let brew = l.waiting_brew().unwrap();
+        l.report(brew, Duration::from_secs(25), Some((38.0, "typed".into())));
+        wait_for("the connection to close", || {
+            open.load(Ordering::SeqCst) == 0
+        })
+        .await;
+        assert_eq!(l.status.snapshot().health, Health::Connected);
     }
 
     #[tokio::test]

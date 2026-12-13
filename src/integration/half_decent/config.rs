@@ -68,9 +68,11 @@ pub(crate) struct Args {
 }
 
 impl Args {
-    /// The settings, or `None` when `--hds-host` is not given.
+    /// The settings, or `None` when `--hds-host` is not given or empty
+    /// (`HDS_HOST=` in a compose file), as the README says: off.
     pub(crate) fn settings(&self) -> Option<Settings> {
-        Some(Settings::new().with("host", Some(self.hds_host.as_ref()?)))
+        let host = self.hds_host.as_ref().filter(|h| !h.trim().is_empty())?;
+        Some(Settings::new().with("host", Some(host)))
     }
 }
 
@@ -113,6 +115,13 @@ mod tests {
         let form = Settings::new().with("host", Some("192.168.1.30"));
         assert_eq!(from_flags.host, Config::from_settings(&form).unwrap().host);
         assert!(Args { hds_host: None }.settings().is_none());
+        // `HDS_HOST=` in a compose file: off, as without it.
+        for empty in ["", "  "] {
+            let args = Args {
+                hds_host: Some(empty.into()),
+            };
+            assert!(args.settings().is_none(), "{empty:?}");
+        }
         // Every settings key is on the form, so the app may set all of them.
         let s = args.settings().unwrap();
         assert!(

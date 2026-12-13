@@ -27,6 +27,9 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Tokens last an hour; refresh this long before that.
 const TOKEN_LIFETIME: Duration = Duration::from_secs(3600);
 const TOKEN_REFRESH_MARGIN: Duration = Duration::from_secs(600);
+/// The most of a reply this reads: a coffee log of a few days is a few
+/// kilobytes.
+const MAX_REPLY_BYTES: usize = 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // Installation key and request signing
@@ -43,9 +46,9 @@ pub(crate) struct InstallationKey {
 
 impl std::fmt::Debug for InstallationKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("InstallationKey")
-            .field("installation_id", &self.installation_id)
-            .finish_non_exhaustive()
+        // The id comes from the e-mail address and password: keep it out
+        // of logs.
+        f.debug_struct("InstallationKey").finish_non_exhaustive()
     }
 }
 
@@ -213,22 +216,22 @@ fn default_true() -> bool {
 }
 
 /// The coffees in a `LAST_COFFEE` reply, newest first. The cloud now and
-/// then sends `null` in place of the list, so a list that is `null` or left
-/// out means no coffees. A reply without an `output` object, or anything
-/// else in place of the list, is still an error, so a change of format
-/// does not go unnoticed.
-pub(crate) fn parse_last_coffees(v: &Value) -> anyhow::Result<Vec<LastCoffee>> {
+/// then sends `null` in place of the list: that list, or one left out, is
+/// `None`, a reply that tells nothing, as coffees it holds may be missing.
+/// A reply without an `output` object, or anything else in place of the
+/// list, is an error, so a change of format does not go unnoticed.
+pub(crate) fn parse_last_coffees(v: &Value) -> anyhow::Result<Option<Vec<LastCoffee>>> {
     let Some(output) = v.get("output").and_then(Value::as_object) else {
         bail!("LAST_COFFEE: unexpected shape: no output object");
     };
     let mut list = match output.get("lastCoffees") {
-        None | Some(Value::Null) => Vec::new(),
+        None | Some(Value::Null) => return Ok(None),
         Some(raw) => {
             Vec::<LastCoffee>::deserialize(raw).context("LAST_COFFEE: unexpected shape")?
         }
     };
     list.sort_by_key(|c| std::cmp::Reverse(c.time));
-    Ok(list)
+    Ok(Some(list))
 }
 
 /// A machine on the account.
@@ -246,6 +249,10 @@ impl CloudClient {
     pub(crate) fn new(cfg: &Config) -> anyhow::Result<Self> {
         let http = crate::http::builder()
             .timeout(HTTP_TIMEOUT)
+            // The sign-in carries the password in its body, which a 307 or
+            // 308 would send on to wherever it points. The API does not
+            // redirect, so a redirect is refused like any other reply.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("http client")?;
         Ok(Self {
@@ -256,10 +263,6 @@ impl CloudClient {
             key: InstallationKey::derive(&cfg.username, &cfg.password),
             token: None,
         })
-    }
-
-    pub(crate) fn installation_id(&self) -> &str {
-        &self.key.installation_id
     }
 
     /// `POST /auth/init`: registers this installation's public key. Safe to
@@ -331,11 +334,7 @@ impl CloudClient {
         if !status.is_success() {
             return Err(refused(path, resp).await);
         }
-        let v: Value = resp
-            .json()
-            .await
-            .map_err(reqwest::Error::without_url)
-            .with_context(|| format!("{path}: bad JSON"))?;
+        let v = read_json(resp, path).await?;
         let (Some(access), Some(refresh)) = (v["accessToken"].as_str(), v["refreshToken"].as_str())
         else {
             bail!("{path}: no tokens in reply");
@@ -373,11 +372,7 @@ impl CloudClient {
             if !status.is_success() {
                 return Err(refused(what, resp).await);
             }
-            return resp
-                .json()
-                .await
-                .map_err(reqwest::Error::without_url)
-                .with_context(|| format!("{what}: bad JSON"));
+            return read_json(resp, what).await;
         }
         bail!("{what}: still unauthorized after signing in again")
     }
@@ -387,12 +382,13 @@ impl CloudClient {
         serde_json::from_value(v).context("things: unexpected shape")
     }
 
-    /// The machine's recent coffees, newest first.
+    /// The machine's recent coffees, newest first, or `None` when the
+    /// cloud sent no list (see [`parse_last_coffees`]).
     pub(crate) async fn last_coffees(
         &mut self,
         serial: &str,
         days: u32,
-    ) -> anyhow::Result<Vec<LastCoffee>> {
+    ) -> anyhow::Result<Option<Vec<LastCoffee>>> {
         let v = self
             .get(
                 &format!("things/{serial}/stats/LAST_COFFEE/1?days={days}"),
@@ -401,6 +397,18 @@ impl CloudClient {
             .await?;
         parse_last_coffees(&v)
     }
+}
+
+/// A reply's body as JSON, up to [`MAX_REPLY_BYTES`].
+async fn read_json(mut resp: reqwest::Response, what: &str) -> anyhow::Result<Value> {
+    let bytes = read_body(&mut resp, what).await?;
+    serde_json::from_slice(&bytes).with_context(|| format!("{what}: bad JSON"))
+}
+
+/// A reply's body, up to [`MAX_REPLY_BYTES`]. Errors leave out the URL,
+/// which can hold the serial number.
+async fn read_body(resp: &mut reqwest::Response, what: &str) -> anyhow::Result<Vec<u8>> {
+    crate::server::read_capped(resp, MAX_REPLY_BYTES, what).await
 }
 
 /// An error that trying again in a few minutes won't fix, such as a refused
@@ -425,9 +433,10 @@ impl std::error::Error for Permanent {}
 /// A refused request as an error with its status only. The reply itself can
 /// repeat account details, so it goes to the debug log, which the app's log
 /// view leaves out.
-async fn refused(what: &str, resp: reqwest::Response) -> anyhow::Error {
+async fn refused(what: &str, mut resp: reqwest::Response) -> anyhow::Error {
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_body(&mut resp, what).await.unwrap_or_default();
+    let body = String::from_utf8_lossy(&body);
     tracing::debug!("{TITLE}: {what} failed: {status} {}", body.trim());
     refusal(what, status, &body)
 }
@@ -566,17 +575,18 @@ mod tests {
         assert_eq!(get("X-Timestamp"), "1790000000000");
     }
 
-    /// A list in `output` that is `null` or missing is no coffees, not an
+    /// A list in `output` that is `null` or missing is no list, not an
     /// error; any other shape still is.
     #[test]
-    fn a_null_coffee_list_reads_as_no_coffees() {
+    fn a_null_coffee_list_reads_as_no_list() {
         for none in [
             json!({"output": {"lastCoffees": null}}),
             json!({"output": {}}),
         ] {
-            let list = parse_last_coffees(&none).unwrap();
-            assert!(list.is_empty(), "{none}");
+            assert!(parse_last_coffees(&none).unwrap().is_none(), "{none}");
         }
+        let empty = parse_last_coffees(&json!({"output": {"lastCoffees": []}})).unwrap();
+        assert_eq!(empty.map(|l| l.len()), Some(0));
         for wrong in [
             json!({"output": {"lastCoffees": {}}}),
             json!({"output": {"lastCoffees": "none"}}),
@@ -606,6 +616,7 @@ mod tests {
             {"time": 3, "extractionSeconds": 22.0},
             {"time": 2, "extractionSeconds": 21.0},
         ]}}))
+        .unwrap()
         .unwrap();
         let times: Vec<i64> = list.iter().map(|c| c.time).collect();
         assert_eq!(times, [3, 2, 1]);

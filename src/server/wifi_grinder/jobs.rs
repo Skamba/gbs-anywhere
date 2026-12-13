@@ -7,7 +7,10 @@ use std::time::Instant;
 
 use anyhow::{Context, bail};
 use reqwest::StatusCode;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast::{
+    self,
+    error::{RecvError, TryRecvError},
+};
 use tokio::time::MissedTickBehavior;
 
 use super::reply::{Reply, failure, refused};
@@ -108,6 +111,9 @@ struct Answer {
     done: BrewDone,
     /// The grinder took the job; only the result is still to send.
     accepted: bool,
+    /// A try at sending the result got no answer (it failed or its reply was
+    /// lost), so it may have reached the grinder all the same.
+    done_unanswered: bool,
     since: Instant,
     /// The status line once it went through.
     line: String,
@@ -172,6 +178,18 @@ impl WifiGrinder {
                         self.status(server, WifiState::Paired, None, idle);
                     }
                     let jobs = reply.parse::<BrewJobsRes>()?.brew_jobs;
+                    // A shot reported while the request was under way answers
+                    // its job before the reply is read: by now its brew may
+                    // be over, and a newer grind would let the job go.
+                    loop {
+                        match events.try_recv() {
+                            Ok(rec) => {
+                                self.on_event(pairing_id, &rec);
+                            }
+                            Err(TryRecvError::Lagged(_)) => {}
+                            Err(_) => break,
+                        }
+                    }
                     self.on_jobs(server, pairing_id, &jobs).await;
                 }
             }
@@ -214,12 +232,23 @@ impl WifiGrinder {
             }
         }
         let listed = |job: &BrewJob| jobs.iter().any(|j| j.grind_uuid == job.grind_uuid);
-        if let Some(answer) = &self.jobs.answer {
+        if let Some(answer) = self.jobs.answer.as_mut() {
+            if listed(&answer.job) {
+                // Handed back out: no earlier try reached it.
+                answer.done_unanswered = false;
+            }
             let cancel = answer.done.result == BrewResult::Canceled;
             let limit = if cancel { CANCEL_LIMIT } else { ANSWER_LIMIT };
             let gone = !answer.accepted && !listed(&answer.job);
             let expired = gone || answer.since.elapsed() > limit;
-            if expired && cancel {
+            if gone && answer.done_unanswered {
+                // The grinder has the job neither open nor ongoing, and did
+                // not hand it back out, as it does with a job whose result
+                // stays away: the try whose reply was lost is the one it took.
+                let line = format!("{} (on an earlier try)", answer.line);
+                self.jobs.answer = None;
+                self.sent(server, line);
+            } else if expired && cancel {
                 // Nothing to adjust: the grinder times the job out by itself.
                 tracing::info!("grinder: gave up telling it the shot was cancelled");
                 self.jobs.answer = None;
@@ -394,6 +423,7 @@ impl WifiGrinder {
             job: held.job,
             done,
             accepted: held.accepted,
+            done_unanswered: false,
             since: Instant::now(),
             line,
         });
@@ -429,11 +459,7 @@ impl WifiGrinder {
             }
         }
         match self.post(wifi::PATH_BREW_DONE, &answer.done).await {
-            Ok(reply) if reply.status() == wifi::STATUS_OK => {
-                tracing::info!("grinder: {}", answer.line);
-                self.jobs.problem = None;
-                self.status(server, WifiState::Paired, None, answer.line);
-            }
+            Ok(reply) if reply.status() == wifi::STATUS_OK => self.sent(server, answer.line),
             // The grinder handed the job back out: take it again next time.
             Ok(reply) if reply.status() == wifi::STATUS_ONGOING_JOB_UNKNOWN => {
                 answer.accepted = false;
@@ -444,8 +470,18 @@ impl WifiGrinder {
                 let cause = ProblemCause::Result(ResultProblem::GrinderResultRefused);
                 self.report_problem(server, cause, &why);
             }
-            other => self.retry_later(server, answer, other),
+            other => {
+                answer.done_unanswered = true;
+                self.retry_later(server, answer, other);
+            }
         }
+    }
+
+    /// The grinder has the answer.
+    fn sent(&mut self, server: &Server, line: String) {
+        tracing::info!("grinder: {line}");
+        self.jobs.problem = None;
+        self.status(server, WifiState::Paired, None, line);
     }
 
     fn retry_later(&mut self, server: &Server, answer: Answer, outcome: anyhow::Result<Reply>) {

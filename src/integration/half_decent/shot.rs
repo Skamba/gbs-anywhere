@@ -22,9 +22,17 @@
 //! A stop under 5 s or 5 g is a pause, not the end: keep watching from the
 //! same start. Weight that goes back to the baseline was a hand, not coffee.
 //!
+//! While ready, a small change that lasts (more than 0.3 g but less than
+//! the first drops, steady for 3 s, such as a splash or a spoon on the
+//! saucer) becomes the new baseline, so the shot's start is not moved back
+//! to before it.
+//!
 //! [`Detector::after_tare`] is for a detector started together with a tare:
 //! it waits for the tare to land (a reading near zero) so the jump to zero
-//! is not taken for the first drops.
+//! is not taken for the first drops. [`Detector::untared`] is for one that
+//! may start during the shot (the scale was found late): it settles only on
+//! a weight steady for 3 s, so a cup still filling is not taken as the
+//! baseline and the rest of the shot reported as all of it.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -62,6 +70,12 @@ pub(crate) enum Progress {
 
 /// Steady for this long before measuring from it.
 const SETTLE_MS: u64 = 500;
+/// ... or this long, for a detector that may start during the shot.
+const UNTARED_SETTLE_MS: u64 = 3000;
+/// While ready, a new level steady this long, within this much of its
+/// median, becomes the baseline.
+const REBASE_MS: u64 = 3000;
+const REBASE_SPREAD_G: f64 = 0.15;
 /// ... within this much of the median.
 const SETTLE_SPREAD_G: f64 = 0.3;
 /// A change this big this fast is a cup placed or lifted, not coffee.
@@ -111,6 +125,8 @@ pub(crate) struct Detector {
     tare: Option<Option<u64>>,
     /// The flow can only stop with this much in the cup.
     min_grams: f64,
+    /// Steady for this long before measuring from it.
+    settle_ms: u64,
 }
 
 impl Default for Detector {
@@ -121,6 +137,7 @@ impl Default for Detector {
             state: State::default(),
             tare: None,
             min_grams: MIN_SHOT_G,
+            settle_ms: SETTLE_MS,
         }
     }
 }
@@ -144,6 +161,7 @@ enum State {
 }
 
 impl Detector {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -156,9 +174,22 @@ impl Detector {
         self
     }
 
-    fn with_min_grams(mut self, g: f64) -> Self {
-        self.min_grams = g;
-        self
+    /// For a detector that may start during the shot: it settles only on a
+    /// weight steady for `UNTARED_SETTLE_MS`.
+    pub(crate) fn untared() -> Self {
+        Self {
+            settle_ms: UNTARED_SETTLE_MS,
+            ..Self::default()
+        }
+    }
+
+    /// A new detector with the same settings.
+    fn fresh(&self) -> Self {
+        Self {
+            min_grams: self.min_grams,
+            settle_ms: self.settle_ms,
+            ..Self::default()
+        }
     }
 
     /// For a detector started together with a tare: readings count only
@@ -174,7 +205,7 @@ impl Detector {
     pub(crate) fn push(&mut self, r: Reading) -> Progress {
         let restarted = self.raw.back().is_some_and(|last| r.ms <= last.ms);
         if restarted || matches!(self.state, State::Done) {
-            *self = Self::new().with_min_grams(self.min_grams);
+            *self = self.fresh();
         }
         if let Some(first) = &mut self.tare {
             let first = *first.get_or_insert(r.ms);
@@ -218,7 +249,7 @@ impl Detector {
                 None => Progress::Settling,
             },
             State::Ready {
-                baseline,
+                mut baseline,
                 mut at_baseline_ms,
                 mut above_since,
             } => {
@@ -226,6 +257,13 @@ impl Detector {
                 {
                     self.state = State::Settling;
                     return Progress::Settling;
+                }
+                if s.grams > baseline + AT_BASELINE_G
+                    && s.grams < baseline + DROPS_G
+                    && let Some(level) = self.flat(s.ms, REBASE_MS, REBASE_SPREAD_G)
+                {
+                    baseline = level;
+                    above_since = None;
                 }
                 if s.grams <= baseline + AT_BASELINE_G {
                     at_baseline_ms = s.ms;
@@ -317,10 +355,16 @@ impl Detector {
         })
     }
 
-    /// The median of the last `SETTLE_MS`, if everything in it is within
+    /// The median of the last `settle_ms`, if everything in it is within
     /// `SETTLE_SPREAD_G` of it.
     fn settled(&self, now_ms: u64) -> Option<f64> {
-        let from = now_ms.checked_sub(SETTLE_MS)?;
+        self.flat(now_ms, self.settle_ms, SETTLE_SPREAD_G)
+    }
+
+    /// The median of the last `window_ms`, if everything in it is within
+    /// `spread_g` of it.
+    fn flat(&self, now_ms: u64, window_ms: u64, spread_g: f64) -> Option<f64> {
+        let from = now_ms.checked_sub(window_ms)?;
         if self.history.front().is_none_or(|r| r.ms > from) {
             return None;
         }
@@ -333,7 +377,7 @@ impl Detector {
         g.sort_by(f64::total_cmp);
         let median = g[g.len() / 2];
         g.iter()
-            .all(|x| (x - median).abs() <= SETTLE_SPREAD_G)
+            .all(|x| (x - median).abs() <= spread_g)
             .then_some(median)
     }
 
@@ -446,6 +490,42 @@ mod tests {
         // A slower, longer one.
         let rs = readings(0, 45.0, |t| espresso(t, 30.0, 1.2));
         assert_shot(run(&rs), 30.0, 36.3);
+    }
+
+    #[test]
+    fn a_small_change_long_before_the_shot_does_not_move_its_start() {
+        // 0.4 g (a splash, a spoon) 35 s before the first drops, and 0.8 g.
+        for offset in [0.4, 0.8] {
+            let rs = readings(0, 69.0, |t| {
+                let before = if t >= 3.0 { offset } else { 0.0 };
+                before + espresso(t - 35.0, 18.0, 2.0)
+            });
+            let shot = run(&rs);
+            assert_shot(shot, 18.0, 36.3);
+        }
+    }
+
+    #[test]
+    fn untared_it_measures_only_from_a_steady_weight() {
+        // Found 8 s into the shot, flowing at 1 to 2 g/s: none of it is
+        // reported, rather than the rest as all of it.
+        for rate in [1.0, 1.2, 2.0] {
+            let rs = readings(0, 40.0, |t| 150.0 + espresso(t + 8.0, 18.0, rate));
+            let mut d = Detector::untared();
+            let shot = rs.iter().find_map(|&r| match d.push(r) {
+                Progress::Done(s) => Some(s),
+                _ => None,
+            });
+            assert_eq!(shot, None, "{rate} g/s");
+        }
+        // Found before the shot, with 3 s to settle: the whole shot.
+        let rs = readings(0, 40.0, |t| 150.0 + espresso(t - 2.0, 18.0, 2.0));
+        let mut d = Detector::untared();
+        let shot = rs.iter().find_map(|&r| match d.push(r) {
+            Progress::Done(s) => Some(s),
+            _ => None,
+        });
+        assert_shot(shot, 18.0, 36.3);
     }
 
     #[test]

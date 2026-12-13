@@ -134,7 +134,7 @@ async fn handle(
 
     let reply: Value = match &req {
         GrinderRequest::Identity => x.with(|m, _| json!(m.identity())),
-        GrinderRequest::PollMako => x.with(|m, now| m.mako_json(now)),
+        GrinderRequest::PollMako => x.with(|m, now| m.grinder_poll(now)),
         GrinderRequest::GrindResult(g) => {
             tracing::debug!(
                 "grinder grind result: beverage {:?} g, filter {:?}",
@@ -226,10 +226,11 @@ const TRANSCRIPT_BODY_CHARS: usize = 1024;
 /// The `--log` file: every E64 WS request and our reply, a line each. Only
 /// its owner may read it, and it is kept to a size: past that it moves to
 /// `<file>.1`, replacing the one there, and starts over.
+#[derive(Clone)]
 pub(crate) struct Transcript {
     path: PathBuf,
     max_bytes: u64,
-    open: tokio::sync::Mutex<OpenTranscript>,
+    open: Arc<tokio::sync::Mutex<OpenTranscript>>,
 }
 
 struct OpenTranscript {
@@ -254,17 +255,27 @@ impl Transcript {
         Ok(Self {
             path: path.to_owned(),
             max_bytes,
-            open: tokio::sync::Mutex::new(OpenTranscript {
+            open: Arc::new(tokio::sync::Mutex::new(OpenTranscript {
                 file,
                 len,
                 warned: false,
                 moved: false,
-            }),
+            })),
         })
     }
 
     /// Appends `line`. A failed write is only a lost line.
+    ///
+    /// The write runs on its own, so a request dropped meanwhile (the
+    /// grinder hung up) does not cut it off: between moving the file to
+    /// `<file>.1` and opening a new one, the open file is the moved one.
     pub(crate) async fn write(&self, line: &str) {
+        let me = self.clone();
+        let line = line.to_owned();
+        let _ = tokio::spawn(async move { me.write_now(&line).await }).await;
+    }
+
+    async fn write_now(&self, line: &str) {
         let mut open = self.open.lock().await;
         if open.moved {
             match open_private(&self.path).await {
@@ -430,6 +441,31 @@ mod tests {
         t.write(&line(6)).await;
         assert_eq!(read(&old), line(4) + &line(5));
         assert_eq!(read(&path), line(6));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_request_dropped_while_the_transcript_starts_over_loses_nothing() {
+        let dir = temp_dir("dropped");
+        let path = dir.join("grinder.log");
+        let old = dir.join("grinder.log.1");
+        let t = Transcript::open(&path, 100).await.unwrap();
+        let line = |n: usize| format!("{n:039}\n");
+        for n in 0..2 {
+            t.write(&line(n)).await;
+        }
+        // The grinder hangs up while its line starts the file over: the
+        // request, and with it the write, is dropped after its first step.
+        {
+            let text = line(2);
+            let write = std::pin::pin!(t.write(&text));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            let _ = write.poll(&mut cx);
+        }
+        t.write(&line(3)).await;
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        assert_eq!(read(&old), line(0) + &line(1), "the old lines kept");
+        assert_eq!(read(&path), line(2) + &line(3), "new lines in the file");
         let _ = std::fs::remove_dir_all(dir);
     }
 

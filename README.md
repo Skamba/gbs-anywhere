@@ -399,7 +399,7 @@ there turns on the control address the image and the package turn off:
 | `--control <addr>` | `127.0.0.1:8787` (Docker and package: `off`) | a second address for the app and its API, besides the ports above; `off` turns it off |
 | `--no-stdin` | off (Docker and package: on) | no console prompt, for running as a service |
 | `--allow-host <names>` | off | also open the app by these host names, each in full (e.g. `gbs.tail1234.ts.net`), comma-separated; `*` alone allows any name, even that of a web page that re-points its own name to this address; the IP address and home-network names always work; also `ALLOW_HOST` |
-| `--finishing-hold-s <s>` | 6 | how long the machine shows a shot as finishing before it is ready again, 3 to 60: the E64 WS polls every 2 s and takes the shot only from a poll that sees it finish, and the next shot waits for it |
+| `--finishing-hold-s <s>` | 6 | how long the machine shows a shot as finishing before it is ready again, 3 to 60: the E64 WS polls every 2 s and takes the shot only from a poll that sees it finish, and the next shot waits for it; while an E64 WS's polls are away (a WiFi drop), the shot stays finishing until one sees it, at most a minute longer |
 | `--serial <sn>` | built in | the machine serial number the E64 WS is shown |
 | `--accept-browser-headers` | off | let requests with browser headers reach the E64 WS's routes; only if the log says your E64 WS was refused (then please report it) |
 | `--grinder <host>` | off | pair with this E65/E80 GbS over its Local WiFi; also `GRINDER_HOST`; an address set in the app wins |

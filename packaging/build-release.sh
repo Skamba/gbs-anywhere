@@ -37,11 +37,14 @@ command -v dpkg-shlibdeps >/dev/null \
 
 cargo build --release --locked
 cargo about generate --locked --fail -o target/THIRD-PARTY-NOTICES about.hbs
-cargo deb --no-build --locked
+# cargo-deb prints the package's path. Its name is not "${version}-1": a
+# pre-release such as 1.2.0-rc.1 becomes 1.2.0~rc.1-1, which Debian sorts
+# before 1.2.0.
+deb=$(cargo deb --no-build --locked)
 
 rm -rf dist
 mkdir dist
-cp "target/debian/gbs-anywhere_${version}-1_${arch}.deb" dist/
+cp "$deb" dist/
 name="gbs-anywhere-$version-linux-$arch"
 rm -rf "target/$name"
 mkdir "target/$name"
@@ -50,6 +53,6 @@ tar -czf "dist/$name.tar.gz" -C target "$name"
 
 # The package installs (no systemd here, so the service isn't started) and
 # its binary runs.
-dpkg -i "dist/gbs-anywhere_${version}-1_${arch}.deb"
+dpkg -i "dist/$(basename "$deb")"
 gbs-anywhere --version
 ls -l dist

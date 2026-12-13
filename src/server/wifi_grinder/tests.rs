@@ -110,6 +110,9 @@ struct Fake {
     /// `brewAccept` requests to take (the job moves to `ongoing`) but answer
     /// with HTTP 503, as if the reply got lost.
     drop_accept_reply: u32,
+    /// `brewDone` requests to take (the job is done) but answer with HTTP
+    /// 503, as if the reply got lost.
+    drop_done_reply: u32,
     /// Pairing applications to fail with HTTP 503.
     fail_applications: u32,
     /// Pairing applications to turn down with a client error, as a grinder
@@ -275,6 +278,10 @@ async fn handle(State(fake): State<Shared>, uri: Uri, Json(body): Json<Value>) -
                 return refuse(wifi::STATUS_ONGOING_JOB_UNKNOWN);
             };
             f.ongoing.remove(i);
+            if f.drop_done_reply > 0 {
+                f.drop_done_reply -= 1;
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
             ok(json!({}))
         }
         _ => StatusCode::NOT_FOUND.into_response(),

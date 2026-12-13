@@ -37,15 +37,15 @@ impl Integration for LaMarzocco {
 
 // ---------------------------------------------------------------------------
 
-/// The coffee to report: the newest one logged after `after_ms`, if valid.
+/// The coffee to report: the newest valid one logged after `after_ms`.
 /// Invalid ones (the cloud's own judgement) are skipped so the grinder keeps
-/// waiting for a real shot.
+/// waiting for a real shot, also when one comes right after the shot, in
+/// the same look at the log.
 pub(crate) fn new_coffee(coffees: &[LastCoffee], after_ms: i64) -> Option<&LastCoffee> {
     coffees
         .iter()
-        .filter(|c| c.time > after_ms)
+        .filter(|c| c.time > after_ms && c.valid)
         .max_by_key(|c| c.time)
-        .filter(|c| c.valid)
 }
 
 async fn run(link: Link, cfg: Config) {
@@ -238,7 +238,6 @@ const IDLE_REFRESH: Duration = Duration::from_secs(60);
 /// Registers, logs in, finds the machine and reads its last coffee.
 async fn connect(cfg: &Config) -> anyhow::Result<(CloudClient, Machine)> {
     let mut client = CloudClient::new(cfg)?;
-    tracing::debug!("{TITLE}: installation {}", client.installation_id());
     client.register().await?;
     let things = client.things().await?;
     let machines: Vec<&Thing> = things
@@ -277,13 +276,13 @@ async fn connect(cfg: &Config) -> anyhow::Result<(CloudClient, Machine)> {
         },
     };
     let serial = machine.serial_number.clone();
-    let coffees = client.last_coffees(&serial, 7).await?;
+    let coffees = client.last_coffees(&serial, 7).await?.unwrap_or_default();
     let last = coffees.first().map(Idle::from);
-    let subject = format!("{serial} · {}", machine.model_name);
+    let model = peer_text(&machine.model_name);
+    let subject = format!("{} · {model}", peer_text(&serial));
     tracing::info!(
-        "{TITLE}: connected to {} (serial ending {}), {}",
-        machine.model_name,
-        tail(&serial),
+        "{TITLE}: connected to {model} (serial ending {}), {}",
+        peer_text(tail(&serial)),
         idle_line(last.as_ref(), now_ms()).text()
     );
     Ok((
@@ -299,9 +298,21 @@ async fn connect(cfg: &Config) -> anyhow::Result<(CloudClient, Machine)> {
 fn list_serials(machines: &[&Thing], full: bool) -> String {
     machines
         .iter()
-        .map(|t| format!("{} ({})", show_serial(&t.serial_number, full), t.model_name))
+        .map(|t| {
+            format!(
+                "{} ({})",
+                peer_text(&show_serial(&t.serial_number, full)),
+                peer_text(&t.model_name)
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Text the cloud sent (a model name, a serial), for the card and the log:
+/// no line breaks or escapes, and not too long.
+fn peer_text(text: &str) -> String {
+    crate::server::logbook::printable(text, 64)
 }
 
 /// Which machine to use is unclear. The card names the machines by their
@@ -480,9 +491,20 @@ async fn watch_brew(
                     errors = 0;
                     link.status.watching(waiting.clone());
                 }
+                // No list: it may leave out coffees, so it can't be the
+                // baseline, and tells nothing new after it.
+                let Some(l) = l else {
+                    tracing::debug!("{TITLE}: coffee log came without a list");
+                    continue;
+                };
                 l
             }
             Err(e) => {
+                // A refused login won't pass at the next look: leave the
+                // brew to the run loop, which waits before trying again.
+                if is_permanent(&e) {
+                    return Err(e);
+                }
                 errors += 1;
                 repeats.log(&format!("{e:#}"));
                 link.status.error(format!("{e:#}"));
@@ -502,7 +524,7 @@ async fn watch_brew(
             if let Some(c) = list.iter().find(|c| c.time > after_ms) {
                 tracing::info!(
                     "{TITLE}: ignoring coffee marked invalid ({}): {:.1} s",
-                    c.invalid_reason.as_deref().unwrap_or("no reason"),
+                    peer_text(c.invalid_reason.as_deref().unwrap_or("no reason")),
                     c.extraction_seconds
                 );
             }
@@ -690,7 +712,7 @@ mod tests {
             {"time": 1790535000000i64, "extractionSeconds": 3.0, "valid": false,
              "invalidReason": "TooShort"}
         ]}});
-        let list = parse_last_coffees(&raw).unwrap();
+        let list = parse_last_coffees(&raw).unwrap().unwrap();
         assert_eq!(list[0].dose_value, Some(37.9));
         assert!((list[0].extraction_seconds - 22.092).abs() < 1e-3);
         assert!(!list[2].valid);
@@ -707,6 +729,28 @@ mod tests {
         // Only an invalid one is new: skipped.
         let only_invalid = vec![list[2].clone()];
         assert_eq!(new_coffee(&only_invalid, 0), None);
+        // An invalid one right after the shot, in the same look: the shot.
+        let mut flush = list[2].clone();
+        flush.time = list[0].time + 5_000;
+        let both = vec![flush, list[0].clone(), list[1].clone()];
+        assert_eq!(
+            new_coffee(&both, 1790535892774).unwrap().time,
+            1790536239820
+        );
+    }
+
+    #[test]
+    fn text_from_the_cloud_makes_no_lines_of_its_own() {
+        let things: Vec<Thing> = serde_json::from_value(json!([
+            {"serialNumber": "MI000012\nWARN forged", "modelName": "Linea\r\u{1b}[31m Mini"},
+            {"serialNumber": "GS000034", "modelName": "x".repeat(5000)},
+        ]))
+        .unwrap();
+        let machines: Vec<&Thing> = things.iter().collect();
+        let text = list_serials(&machines, true);
+        assert!(!text.contains(['\n', '\r', '\u{1b}']), "{text}");
+        assert!(text.contains("MI000012\\nWARN forged"), "{text}");
+        assert!(text.len() < 200, "{}", text.len());
     }
 
     #[test]
@@ -739,6 +783,18 @@ mod tests {
         coffees: Mutex<Vec<Value>>,
         /// This many coffee log requests fail (502) before they work again.
         failing: AtomicU32,
+        /// This many coffee log replies have `null` for the list.
+        null_lists: AtomicU32,
+        /// Coffee log requests are refused (401), as when a token expired.
+        expired: AtomicBool,
+        /// Sign-ins so far.
+        signins: AtomicU32,
+        /// The sign-in answers with a redirect to `/elsewhere`.
+        redirect_login: AtomicBool,
+        /// Requests that followed it there.
+        redirected: AtomicU32,
+        /// The machine list is larger than the client reads.
+        huge_things: AtomicBool,
         /// Coffee log requests so far.
         asked: AtomicU32,
         refuse_login: AtomicBool,
@@ -761,6 +817,11 @@ mod tests {
     }
 
     async fn signin(State(c): State<Arc<Cloud>>) -> Response {
+        c.signins.fetch_add(1, Ordering::SeqCst);
+        if c.redirect_login.load(Ordering::SeqCst) {
+            let to = [(axum::http::header::LOCATION, "/elsewhere")];
+            return (StatusCode::TEMPORARY_REDIRECT, to).into_response();
+        }
         if c.refuse_login.load(Ordering::SeqCst) {
             return StatusCode::UNAUTHORIZED.into_response();
         }
@@ -772,6 +833,10 @@ mod tests {
             let reply = json!({"success": false, "message": "User must accept latest policy", "code": "USER_MUST_ACCEPT_POLICY"});
             return (StatusCode::FORBIDDEN, Json(reply)).into_response();
         }
+        if c.huge_things.load(Ordering::SeqCst) {
+            let name = "x".repeat(2 << 20);
+            return Json(json!([{"serialNumber": SERIAL, "modelName": name}])).into_response();
+        }
         Json(c.things.lock().unwrap().clone()).into_response()
     }
 
@@ -781,6 +846,14 @@ mod tests {
         if failing > 0 {
             c.failing.store(failing - 1, Ordering::SeqCst);
             return StatusCode::BAD_GATEWAY.into_response();
+        }
+        if c.expired.load(Ordering::SeqCst) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let nulls = c.null_lists.load(Ordering::SeqCst);
+        if nulls > 0 {
+            c.null_lists.store(nulls - 1, Ordering::SeqCst);
+            return Json(json!({"output": {"lastCoffees": null}})).into_response();
         }
         let list = c.coffees.lock().unwrap().clone();
         Json(json!({"output": {"lastCoffees": list}})).into_response()
@@ -797,6 +870,13 @@ mod tests {
             .route("/auth/signin", post(signin))
             .route("/things", get(things))
             .route("/things/{serial}/stats/LAST_COFFEE/1", get(last_coffees))
+            .route(
+                "/elsewhere",
+                post(|State(c): State<Arc<Cloud>>| async move {
+                    c.redirected.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"accessToken": "a", "refreshToken": "r"}))
+                }),
+            )
             .with_state(cloud.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -896,6 +976,68 @@ mod tests {
         wait_for("the report", || l.status.snapshot().reports == 1).await;
         let shot = l.status.snapshot().last_report.unwrap();
         assert_eq!((shot.time_ms, shot.weight_g), (26_000, 37.5));
+    }
+
+    #[tokio::test]
+    async fn a_null_list_is_no_baseline() {
+        let (cloud, base) = fake_cloud().await;
+        let t0 = now_ms();
+        cloud.log(coffee(t0 - 3_600_000, 27.0, 36.0));
+        let l = start(&base).await;
+        // A coffee made without a knob press, then a knob press whose first
+        // looks at the log come without the list.
+        cloud.log(coffee(t0 + 1_000, 24.0, 38.0));
+        cloud.null_lists.store(2, Ordering::SeqCst);
+        knob_press(&l);
+        polls(&cloud, 5).await;
+        let snap = l.status.snapshot();
+        assert_eq!(
+            snap.reports, 0,
+            "the coffee before the knob press is not it"
+        );
+        assert_eq!(snap.health, Health::Watching, "no error for a null list");
+
+        cloud.log(coffee(t0 + 60_000, 26.0, 37.5));
+        wait_for("the report", || l.status.snapshot().reports == 1).await;
+        let shot = l.status.snapshot().last_report.unwrap();
+        assert_eq!((shot.time_ms, shot.weight_g), (26_000, 37.5));
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_during_a_brew_is_not_tried_at_every_look() {
+        let (cloud, base) = fake_cloud().await;
+        let l = start(&base).await;
+        knob_press(&l);
+        polls(&cloud, 1).await;
+        let before = cloud.signins.load(Ordering::SeqCst);
+        cloud.refuse_login.store(true, Ordering::SeqCst);
+        cloud.expired.store(true, Ordering::SeqCst);
+        wait_for("the error", || {
+            l.status.snapshot().health == Health::Failing
+        })
+        .await;
+        // Ten looks' time: the run loop's backoff (5 s) comes first.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(cloud.signins.load(Ordering::SeqCst) - before, 1);
+        let error = l.status.snapshot().last_error.unwrap();
+        assert!(error.contains("login refused"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_follows_no_redirect() {
+        let (cloud, base) = fake_cloud().await;
+        cloud.redirect_login.store(true, Ordering::SeqCst);
+        let e = connect_error(&config(&base)).await;
+        assert!(format!("{e:#}").contains("307"), "{e:#}");
+        assert_eq!(cloud.redirected.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_reply_too_large_is_not_read() {
+        let (cloud, base) = fake_cloud().await;
+        cloud.huge_things.store(true, Ordering::SeqCst);
+        let e = connect_error(&config(&base)).await;
+        assert!(format!("{e:#}").contains("too large"), "{e:#}");
     }
 
     #[tokio::test]

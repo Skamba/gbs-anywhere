@@ -42,6 +42,49 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
 - A delayed result or abort in the app can no longer end the next shot (#92).
 - Manual entry flags invalid times and weights and keeps them for correction (#93).
 - The app resumes live updates after a stalled state or events request (#94).
+- Security updates of the locked dependencies: serde_json 1.0.157, as one
+  request with a crafted JSON body could stop gbs-anywhere
+  (RUSTSEC-2026-0650), and rustls-webpki, crypto-bigint, ctutils,
+  webpki-root-certs and url for their advisories; yanked versions are
+  replaced too.
+- La Marzocco: a coffee made before the knob press is no longer reported
+  as the shot when the cloud's first answer came without its list; a flush
+  marked invalid right after the shot no longer hides the shot; a refused
+  password is no longer tried again at every look during a brew; the
+  sign-in follows no redirect, so the password goes nowhere else; replies
+  are read up to 1 MiB; text from the cloud (model name, serial) can no
+  longer break a log line; the installation id is no longer logged.
+- Half Decent Scale: a small weight change that lasts (a splash, a spoon)
+  well before the shot no longer moves the shot's start back to it; a scale
+  found while coffee is already flowing reports nothing rather than the
+  rest of the shot as all of it; the scale is let go once the grinder stops
+  waiting, also when it sends no readings; an empty `HDS_HOST=` leaves the
+  integration off, as documented; the firmware version can no longer break
+  a log line or fill the card.
+- Keys a newer version wrote into an integration's entry in the settings
+  file are kept, as keys elsewhere in the file already were, rather than
+  dropped when this version starts.
+- A damaged date in `history.json` (a year past 9999) no longer stops a
+  debug build at startup or gives a wrong running time: the time is left
+  unknown.
+- A shot reported while the E64 WS's polls are away (a WiFi drop longer
+  than the finishing hold) is no longer lost: it stays finishing until a
+  poll sees it, at most a minute longer. Before, the history said it
+  succeeded while the grinder never took it.
+- The update check refuses a release tag whose build metadata (after `+`)
+  holds anything but letters, digits, dots and hyphens, or more than 64 of
+  them, as it already did for the rest of the tag, so it can't put other
+  text into the log or the app.
+A shot weight over 5000 g, or below 0, sent through `POST /api/shot/result` is refused with `shot_result_invalid` instead of reaching the grinder; an integration's weight outside that range counts as missing, so the recipe weight is used.
+The Debian package depends on `ca-certificates`: without the system's certificate authorities, the update check and La Marzocco's cloud could not connect.
+A grinder address that only looks like one, such as `1.2.3.256`, is refused in the app as `settings_invalid` (400), not as a failed grinder link (500).
+E65/E80: a shot reported while a slow brew-job request was under way, followed by a new grind, was not sent to the grinder.
+E65/E80: when the grinder took a shot's result but the reply was lost, the retry no longer ends in "the shot did not reach the grinder in time".
+`--log`: a grinder that hung up while its line started the file over no longer leaves the transcript writing into `<file>.1` and emptying it.
+The Log card no longer stays on "connecting" when its first request fails; it tries again every 3 s.
+Typing a shot time or weight no longer flashes an error at "28." or "40," before the last digit.
+The Log link next to the last error is 44 px high, like the other buttons.
+On an E65/E80, a shot started without a grind no longer says the grinder counts it as a flush: the grinder does not see it.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and

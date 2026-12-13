@@ -282,18 +282,28 @@ struct Version {
     pre: Vec<String>,
 }
 
-/// The longest pre-release part taken, e.g. `rc.1`.
+/// The longest pre-release part taken, e.g. `rc.1`, and the longest build
+/// metadata.
 const MAX_PRE_LEN: usize = 64;
+
+/// A pre-release or build metadata as Semantic Versioning allows, and
+/// short: a tag that gets into the log and the app can't carry anything
+/// else.
+fn identifiers_ok(s: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    s.len() <= MAX_PRE_LEN && s.chars().all(allowed)
+}
 
 impl Version {
     fn parse(s: &str) -> Option<Self> {
-        let s = s.split('+').next()?;
+        let s = match s.split_once('+') {
+            Some((s, build)) if !build.is_empty() && identifiers_ok(build) => s,
+            Some(_) => return None,
+            None => s,
+        };
         let (core, pre) = match s.split_once('-') {
             Some((core, pre)) => {
-                // As Semantic Versioning allows, and short: a tag that gets
-                // into the log can't carry anything else.
-                let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
-                if pre.len() > MAX_PRE_LEN || !pre.chars().all(allowed) {
+                if !identifiers_ok(pre) {
                     return None;
                 }
                 (core, pre.split('.').map(str::to_owned).collect())
@@ -558,10 +568,25 @@ mod tests {
             StatusCode::OK,
             r#"{"tag_name":"nightly"}"#.to_owned(),
         )));
-        let url = fake(reply, Arc::default()).await;
+        let url = fake(reply.clone(), Arc::default()).await;
         let http = crate::http::client();
         let e = latest_release(&http, &url).await.unwrap_err();
         assert!(e.to_string().contains("not vX.Y.Z"), "{e}");
+        // Build metadata is checked like the rest: it is logged and shown.
+        for odd in [
+            r#""v1.2.3+x\n<b>forged""#.to_owned(),
+            format!(r#""v1.2.3+{}""#, "a".repeat(65)),
+            r#""v1.2.3+""#.to_owned(),
+            r#""v1.2.3+a+b""#.to_owned(),
+        ] {
+            *reply.lock().unwrap() = (StatusCode::OK, format!(r#"{{"tag_name":{odd}}}"#));
+            assert!(latest_release(&http, &url).await.is_err(), "{odd}");
+        }
+        *reply.lock().unwrap() = (
+            StatusCode::OK,
+            r#"{"tag_name":"v1.2.3+1a2b3c4"}"#.to_owned(),
+        );
+        assert_eq!(latest_release(&http, &url).await.unwrap(), "1.2.3+1a2b3c4");
     }
 
     #[tokio::test]
