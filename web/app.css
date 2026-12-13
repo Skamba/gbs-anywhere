@@ -197,12 +197,12 @@ nav.tabs a[aria-current="page"] { background: var(--nav-on); color: var(--ink); 
 .sys-diag-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 .sys-diag-k { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .sys-log {
-  flex: none; display: inline-flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 10px 0 12px; border-radius: 999px;
+  flex: none; display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 10px 0 12px; border-radius: 999px;
   border: 1px solid var(--field); background: var(--surface); color: var(--strong); font-size: 13px; font-weight: 650; text-decoration: none;
 }
 /* The way into the setup, shaped like the way to the log; it starts
    something, so it is filled with the accent. */
-.sys-setup { align-self: flex-start; min-height: 44px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.sys-setup { align-self: flex-start; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 /* Grinder and integrations, in one quiet line */
 .checks { overflow: hidden; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; color: var(--text); }
 .checks:empty { display: none; }

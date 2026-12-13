@@ -81,6 +81,10 @@ A grinder address that only looks like one, such as `1.2.3.256`, is refused in t
 E65/E80: a shot reported while a slow brew-job request was under way, followed by a new grind, was not sent to the grinder.
 E65/E80: when the grinder took a shot's result but the reply was lost, the retry no longer ends in "the shot did not reach the grinder in time".
 `--log`: a grinder that hung up while its line started the file over no longer leaves the transcript writing into `<file>.1` and emptying it.
+The Log card no longer stays on "connecting" when its first request fails; it tries again every 3 s.
+Typing a shot time or weight no longer flashes an error at "28." or "40," before the last digit.
+The Log link next to the last error is 44 px high, like the other buttons.
+On an E65/E80, a shot started without a grind no longer says the grinder counts it as a flush: the grinder does not see it.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and

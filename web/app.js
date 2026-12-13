@@ -1017,7 +1017,9 @@
         r.manual || !S.shot.requested_by_grinder ? t("start.step2.info.manual") : cap(t("start.step2.info.auto", { n: r.live.length, names: theTitles(r.live) })),
         win > 0 ? t("start.step2.info.limit", { window: windowLabel() }) : "",
       ].filter(Boolean).join(" ");
-      $("s2-flush").hidden = !!S.shot.requested_by_grinder;
+      const flush = $("s2-flush");
+      flush.hidden = !!S.shot.requested_by_grinder;
+      if (!flush.hidden) setText(flush, tv("start.step2.flush"));
       // Whichever comes first wins: the shot typed in or an integration's.
       const note = r.manual && r.list.length ? cap(t("start.step2.failed", { n: r.list.length, names: theTitles(r.list) }))
         : ui.missed ? t("start.step2.missed", { n: r.live.length, names: theTitles(r.live) }) : "";
@@ -1198,9 +1200,11 @@
   }
   function setHint(message, warn) {
     const h = $("form-hint");
-    const { shot, error } = manualInput();
+    const { shot, field, error } = manualInput();
     $("send").disabled = !shot || busy;
-    if (!message && error && $("f-time").value.trim()) { message = error; warn = true; }
+    // "28." or "40," is a number still being typed, not a mistake yet.
+    const typing = field && /^\d*[.,]$/.test($(field).value.trim());
+    if (!message && error && !typing && $("f-time").value.trim()) { message = error; warn = true; }
     let text = message || "", isWarn = !!warn;
     if (!message && shot) {
       const typed = shot.time_s;
@@ -2426,7 +2430,7 @@
     try {
       const r = await api("/api/log?after=" + log.last);
       if (typeof r.capacity === "number") log.capacity = r.capacity;
-      if (typeof r.last_seq === "number" && r.last_seq < log.last) { restartLog(); return false; }
+      if (typeof r.last_seq === "number" && r.last_seq < log.last) { restartLog(); return null; }
       addLines(r.lines);
       return true;
     } catch (_) {
@@ -2447,10 +2451,13 @@
     if (!S) return;
     log.state = "live";
     const ok = await fetchLog();
-    if (!ok || log.state !== "live") return;
+    if (ok == null || log.state !== "live") return;   // a restart: openLog took over
+    if (!ok) { retryLog(); return; }
     renderLog();
-    if (window.EventSource) connectLog(); else startLogPolling();
+    startLogFeed();
   }
+  function startLogFeed() { if (window.EventSource) connectLog(); else startLogPolling(); }
+  function retryLog() { clearTimeout(log.retry); log.retry = setTimeout(reconnectLog, 3000); }
 
   // The stream first replays the kept lines after `after`, so none fall
   // between the fetch and the stream. It is reopened by hand after an error,
@@ -2466,15 +2473,14 @@
       if (log.es === es) log.es = null;
       log.connected = false;
       renderLog();
-      clearTimeout(log.retry);
-      log.retry = setTimeout(reconnectLog, 3000);
+      retryLog();
     });
   }
   async function reconnectLog() {
-    if (log.state !== "live" || log.es) return;
+    if (log.state !== "live" || log.es || log.poll) return;
     const ok = await fetchLog();
-    if (log.state !== "live" || log.es) return;   // a restart: openLog took over
-    if (ok) connectLog(); else log.retry = setTimeout(reconnectLog, 3000);
+    if (ok == null || log.state !== "live" || log.es || log.poll) return;   // a restart: openLog took over
+    if (ok) { renderLog(); startLogFeed(); } else retryLog();
   }
   function startLogPolling() {
     if (log.poll) return;
