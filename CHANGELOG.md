@@ -47,6 +47,13 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   (RUSTSEC-2026-0650), and rustls-webpki, crypto-bigint, ctutils,
   webpki-root-certs and url for their advisories; yanked versions are
   replaced too.
+- La Marzocco: a coffee made before the knob press is no longer reported
+  as the shot when the cloud's first answer came without its list; a flush
+  marked invalid right after the shot no longer hides the shot; a refused
+  password is no longer tried again at every look during a brew; the
+  sign-in follows no redirect, so the password goes nowhere else; replies
+  are read up to 1 MiB; text from the cloud (model name, serial) can no
+  longer break a log line; the installation id is no longer logged.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
