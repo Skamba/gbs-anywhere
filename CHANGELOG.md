@@ -61,6 +61,9 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   waiting, also when it sends no readings; an empty `HDS_HOST=` leaves the
   integration off, as documented; the firmware version can no longer break
   a log line or fill the card.
+- Keys a newer version wrote into an integration's entry in the settings
+  file are kept, as keys elsewhere in the file already were, rather than
+  dropped when this version starts.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and

@@ -70,6 +70,9 @@ pub struct SavedIntegration {
     /// environment variables of its kind are ignored.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) from_command_line: bool,
+    /// Keys this version does not know (written by a newer one), kept.
+    #[serde(flatten)]
+    pub(crate) other: Map<String, Value>,
 }
 
 impl FileData {
@@ -779,7 +782,10 @@ mod tests {
         let path = dir.join("settings.json");
         // A file from an older version, plus a key from a newer one.
         let old = json!({
-            "integrations": [{ "id": "a", "kind": "scale", "settings": { "host": "x" } }],
+            "integrations": [{
+                "id": "a", "kind": "scale", "settings": { "host": "x" },
+                "future_entry_key": [1],
+            }],
             "future": { "x": 1 },
         });
         std::fs::write(&path, old.to_string()).unwrap();
@@ -798,6 +804,7 @@ mod tests {
             json!({ "shot_window_s": 120, "grinder_host": null })
         );
         assert_eq!(text["integrations"][0]["settings"]["host"], "x");
+        assert_eq!(text["integrations"][0]["future_entry_key"], json!([1]));
         assert!(
             text["integrations"][0].get("from_command_line").is_none(),
             "left out unless moved"

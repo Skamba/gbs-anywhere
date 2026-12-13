@@ -206,6 +206,7 @@ impl Integrations {
                 kind: kind.id.to_owned(),
                 settings,
                 from_command_line: false,
+                other: Default::default(),
             }),
             cli: None,
             task: None,
@@ -375,6 +376,7 @@ impl Integrations {
             kind: kind.id.to_owned(),
             settings,
             from_command_line: true,
+            other: Default::default(),
         });
         if let Err(e) = self.save(&entries) {
             entries[i].source = Source::CommandLine;
