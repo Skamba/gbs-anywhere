@@ -71,6 +71,10 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   than the finishing hold) is no longer lost: it stays finishing until a
   poll sees it, at most a minute longer. Before, the history said it
   succeeded while the grinder never took it.
+- The update check refuses a release tag whose build metadata (after `+`)
+  holds anything but letters, digits, dots and hyphens, or more than 64 of
+  them, as it already did for the rest of the tag, so it can't put other
+  text into the log or the app.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
