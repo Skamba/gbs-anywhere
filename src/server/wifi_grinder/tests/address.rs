@@ -44,6 +44,11 @@ fn the_app_sets_only_a_host_and_port() {
         "[nope]:1",
         "-x",
         &"a".repeat(256),
+        // Look like a host but are no address a request can go to.
+        "1.2.3.256",
+        "1.2.3.4.5",
+        "4294967296",
+        "xn--a",
     ] {
         let e = addr(bad).unwrap_err();
         assert!(e.contains("e.g. 192.168.1.30"), "{bad:?}: {e}");

@@ -827,6 +827,7 @@ async fn settings_change_in_the_app_and_are_saved() {
         json!({ "grinder_host": "http://127.0.0.1:9" }),
         json!({ "grinder_host": "127.0.0.1\n:9" }),
         json!({ "grinder_host": "a".repeat(300) }),
+        json!({ "grinder_host": "1.2.3.256" }),
         json!({ "update_check": "off" }),
         json!({ "nope": 1 }),
     ] {

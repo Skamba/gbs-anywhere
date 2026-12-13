@@ -126,17 +126,24 @@ pub(crate) fn grinder_address(input: &str) -> anyhow::Result<String> {
             (host.to_ascii_lowercase(), port)
         }
     };
-    match port {
-        None | Some("") => Ok(host),
+    let address = match port {
+        None | Some("") => host,
         Some(p) => {
             let port = p
                 .parse::<u16>()
                 .ok()
                 .filter(|p| *p > 0)
                 .context(ADDRESS_HINT)?;
-            Ok(format!("{host}:{port}"))
+            format!("{host}:{port}")
         }
-    }
+    };
+    // What only looks like a host, such as 1.2.3.256 or a bad `xn--` name,
+    // is refused here rather than when the link starts.
+    reqwest::Url::parse(&format!("https://{address}"))
+        .ok()
+        .filter(|u| u.host_str().is_some())
+        .context(ADDRESS_HINT)?;
+    Ok(address)
 }
 
 /// `https://host:30001` unless the address names a scheme or port.
