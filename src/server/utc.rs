@@ -28,7 +28,8 @@ fn format(t: SystemTime) -> String {
 }
 
 /// The seconds since 1970 of a time as [`with_seconds`] or [`with_millis`]
-/// write it (the milliseconds left out), or `None` for anything else.
+/// write it (the milliseconds left out), or `None` for anything else,
+/// such as a year past 9999 (which a damaged file may hold).
 pub(crate) fn seconds(text: &str) -> Option<u64> {
     let text = text.strip_suffix('Z')?;
     let text = text.split_once('.').map_or(text, |(whole, _)| whole);
@@ -42,7 +43,7 @@ pub(crate) fn seconds(text: &str) -> Option<u64> {
     };
     let (d, t) = (numbers(date, 3)?, numbers(time, 3)?);
     let (y, m, day) = (d[0], d[1], d[2]);
-    if y < 1970 || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
     if t[0] > 23 || t[1] > 59 || t[2] > 59 {
@@ -126,6 +127,9 @@ mod tests {
             "1969-12-31T23:59:59Z",
             "2026-10-11T12:08Z",
             "x026-10-11T12:08:01Z",
+            "10000-01-01T00:00:00Z",
+            "600000000000-01-01T00:00:00Z",
+            "18446744073709551615-01-01T00:00:00Z",
         ] {
             assert_eq!(seconds(bad), None, "{bad:?}");
         }

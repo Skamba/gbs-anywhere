@@ -64,6 +64,9 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
 - Keys a newer version wrote into an integration's entry in the settings
   file are kept, as keys elsewhere in the file already were, rather than
   dropped when this version starts.
+- A damaged date in `history.json` (a year past 9999) no longer stops a
+  debug build at startup or gives a wrong running time: the time is left
+  unknown.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
