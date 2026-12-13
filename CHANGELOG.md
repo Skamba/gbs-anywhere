@@ -54,6 +54,13 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   sign-in follows no redirect, so the password goes nowhere else; replies
   are read up to 1 MiB; text from the cloud (model name, serial) can no
   longer break a log line; the installation id is no longer logged.
+- Half Decent Scale: a small weight change that lasts (a splash, a spoon)
+  well before the shot no longer moves the shot's start back to it; a scale
+  found while coffee is already flowing reports nothing rather than the
+  rest of the shot as all of it; the scale is let go once the grinder stops
+  waiting, also when it sends no readings; an empty `HDS_HOST=` leaves the
+  integration off, as documented; the firmware version can no longer break
+  a log line or fill the card.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
