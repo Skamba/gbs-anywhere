@@ -78,6 +78,7 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
 A shot weight over 5000 g, or below 0, sent through `POST /api/shot/result` is refused with `shot_result_invalid` instead of reaching the grinder; an integration's weight outside that range counts as missing, so the recipe weight is used.
 The Debian package depends on `ca-certificates`: without the system's certificate authorities, the update check and La Marzocco's cloud could not connect.
 A grinder address that only looks like one, such as `1.2.3.256`, is refused in the app as `settings_invalid` (400), not as a failed grinder link (500).
+E65/E80: a shot reported while a slow brew-job request was under way, followed by a new grind, was not sent to the grinder.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and

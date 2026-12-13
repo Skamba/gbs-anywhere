@@ -502,3 +502,48 @@ async fn a_shot_from_before_the_job_is_not_its_answer() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_shot_reported_during_a_slow_job_request_is_sent() {
+    let (server, fake) = Setup::new(Fake::default()).start().await;
+    wait_for("pairing", || paired(&server)).await;
+    fake.lock().unwrap().jobs.push(job("first", 40_000));
+    wait_for("the job taken", || taken(&fake) == 1).await;
+
+    // The shot is reported while a job request is under way, and someone
+    // grinds again; the request answers after the finishing hold (100 ms),
+    // listing that grind.
+    let started = {
+        let mut f = fake.lock().unwrap();
+        f.jobs_delay = Duration::from_millis(400);
+        f.requests_to(wifi::PATH_BREW_JOBS).len()
+    };
+    wait_for("a slow job request", || {
+        fake.lock().unwrap().requests_to(wifi::PATH_BREW_JOBS).len() > started
+    })
+    .await;
+    report(&server, 28.0, 40.0);
+    {
+        let mut f = fake.lock().unwrap();
+        f.jobs.push(job("second", 36_000));
+        f.jobs_delay = Duration::ZERO;
+    }
+    wait_for("the second job taken", || taken(&fake) == 2).await;
+    wait_for("the first shot sent", || {
+        !fake
+            .lock()
+            .unwrap()
+            .calls_to(wifi::PATH_BREW_DONE)
+            .is_empty()
+    })
+    .await;
+    let done = fake.lock().unwrap().calls_to(wifi::PATH_BREW_DONE);
+    assert_eq!(
+        (
+            &done[0]["grindUuid"],
+            &done[0]["result"],
+            &done[0]["massFinalMg"]
+        ),
+        (&json!("first"), &json!("Success"), &json!(40_000))
+    );
+}

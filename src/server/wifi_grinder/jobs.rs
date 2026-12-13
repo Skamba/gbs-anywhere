@@ -7,7 +7,10 @@ use std::time::Instant;
 
 use anyhow::{Context, bail};
 use reqwest::StatusCode;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast::{
+    self,
+    error::{RecvError, TryRecvError},
+};
 use tokio::time::MissedTickBehavior;
 
 use super::reply::{Reply, failure, refused};
@@ -172,6 +175,18 @@ impl WifiGrinder {
                         self.status(server, WifiState::Paired, None, idle);
                     }
                     let jobs = reply.parse::<BrewJobsRes>()?.brew_jobs;
+                    // A shot reported while the request was under way answers
+                    // its job before the reply is read: by now its brew may
+                    // be over, and a newer grind would let the job go.
+                    loop {
+                        match events.try_recv() {
+                            Ok(rec) => {
+                                self.on_event(pairing_id, &rec);
+                            }
+                            Err(TryRecvError::Lagged(_)) => {}
+                            Err(_) => break,
+                        }
+                    }
                     self.on_jobs(server, pairing_id, &jobs).await;
                 }
             }
