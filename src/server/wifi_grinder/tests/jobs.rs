@@ -547,3 +547,26 @@ async fn a_shot_reported_during_a_slow_job_request_is_sent() {
         (&json!("first"), &json!("Success"), &json!(40_000))
     );
 }
+
+#[tokio::test]
+async fn a_result_whose_reply_was_lost_is_not_reported_as_lost() {
+    // The grinder takes the result, but its reply is lost: the retry finds
+    // the job done, and the grinder no longer lists it.
+    let fake = Fake {
+        drop_done_reply: 1,
+        ..Fake::default()
+    };
+    let (server, fake) = Setup::new(fake).retrying().start().await;
+    wait_for("pairing", || paired(&server)).await;
+    fake.lock().unwrap().jobs.push(job("g-1", 40_000));
+    wait_for("the job taken", || taken(&fake) == 1).await;
+    report(&server, 27.0, 40.0);
+    wait_for("the retry", || {
+        fake.lock().unwrap().calls_to(wifi::PATH_BREW_DONE).len() >= 2
+    })
+    .await;
+    tokio::time::sleep(polls(4)).await;
+    let w = wifi(&server);
+    assert_eq!((w.problem, w.problem_cause), (None, None), "{}", w.detail);
+    assert!(w.detail.starts_with("sent 27.0 s, 40.0 g"), "{}", w.detail);
+}
