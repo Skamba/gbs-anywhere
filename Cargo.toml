@@ -45,6 +45,9 @@ maintainer = "gbs-anywhere <https://github.com/Skamba/gbs-anywhere/issues>"
 copyright = "2026 Skamba and the gbs-anywhere contributors"
 license-file = ["LICENSE", "0"]
 section = "net"
+# HTTPS (the update check, La Marzocco's cloud) trusts the system's
+# certificate authorities.
+depends = "$auto, ca-certificates"
 extended-description = """\
 Stands in for the espresso machine a Mahlkönig grinder syncs with \
 (Grind-by-Sync): the E64 WS polls it, an E65/E80 GbS is polled by it. Each \
