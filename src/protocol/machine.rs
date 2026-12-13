@@ -102,6 +102,10 @@ impl ShotResult {
     /// a slow shot still reaches it (and is skipped there); more is a typo.
     pub(crate) const MAX_TIME: Duration = Duration::from_secs(600);
 
+    /// Heaviest shot weight in grams, as an E65/E80 takes it (5 kg); more is
+    /// a typo or a scale fault.
+    pub(crate) const MAX_WEIGHT_G: f64 = 5000.0;
+
     /// A typed shot time in seconds, or `None` unless it is a number from 0
     /// to `Self::MAX_TIME`.
     pub fn time_from_secs(s: f64) -> Option<Duration> {
@@ -559,8 +563,9 @@ impl Machine {
         else {
             return Err(MachineError::NotRunning);
         };
-        // Never send 0 g: without a weight, use the recipe's.
-        let result = if result.weight_g.is_finite() && result.weight_g > 0.0 {
+        // Never send 0 g: without a weight (or with one no scale shows), use
+        // the recipe's.
+        let result = if result.weight_g > 0.0 && result.weight_g <= ShotResult::MAX_WEIGHT_G {
             result
         } else {
             ShotResult {
@@ -1026,7 +1031,7 @@ mod tests {
 
         let recipe = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT":36.5}"#).unwrap();
         m.on_grind_result(t0, recipe);
-        for none in [0.0, -1.0, f64::NAN] {
+        for none in [0.0, -1.0, f64::NAN, 5000.1, 1e300, f64::INFINITY] {
             let mut m = m.clone();
             m.report_shot(t0, ShotResult::new(time, none)).unwrap();
             assert_eq!(m.last_shot().unwrap().weight_g, 36.5, "{none}");

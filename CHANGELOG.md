@@ -75,6 +75,7 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   holds anything but letters, digits, dots and hyphens, or more than 64 of
   them, as it already did for the rest of the tag, so it can't put other
   text into the log or the app.
+A shot weight over 5000 g, or below 0, sent through `POST /api/shot/result` is refused with `shot_result_invalid` instead of reaching the grinder; an integration's weight outside that range counts as missing, so the recipe weight is used.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and

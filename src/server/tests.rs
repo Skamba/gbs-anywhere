@@ -640,6 +640,19 @@ async fn control_api_rejects_what_it_cannot_do() {
             (400, Some("time must be between 0 and 600 seconds"))
         );
     }
+    for weight in [json!(1e300), json!(5000.5), json!(-5)] {
+        let shot = json!({ "time_s": 30, "weight_g": weight });
+        let (code, body) = call(post.clone(), format!("{base}/api/shot/result"), Some(shot)).await;
+        assert_eq!(
+            (code, body["error"].as_str(), body["code"].as_str()),
+            (
+                400,
+                Some("weight must be between 0 and 5000 grams"),
+                Some("shot_result_invalid")
+            ),
+            "{weight}"
+        );
+    }
 
     // Without a weight or a recipe weight to fall back on.
     call(post.clone(), format!("{base}/api/shot/start"), None).await;

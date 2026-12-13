@@ -33,7 +33,7 @@
 //! | GET | `/api/log/stream` | new log lines, live, as server-sent events (`log`), each as in `/api/log` with its `age_ms` as it is sent; `Last-Event-ID` (or else `?after=N`) sends the missed ones first |
 //! | GET | `/api/events?after=N` | events with `seq > N`, each with its `kind` (see [below](#get-apievents)) |
 //! | GET | `/api/events/stream` | the same, live, as server-sent events named by `kind`, each with its `seq` as the event `id`, none skipped; `Last-Event-ID` (or else `?after=N`) sends the missed ones still kept first, all of them for an `N` beyond the last event; numbers start over when the server restarts, so a client that follows across restarts compares `server.boot_id` in `/api/state` |
-//! | POST | `/api/shot/result[?shot_id=ID]` | `{"time_s":30,"weight_g":36}` (or `time_ms`) — ends the shot with these numbers; without a weight, the recipe's |
+//! | POST | `/api/shot/result[?shot_id=ID]` | `{"time_s":30,"weight_g":36}` (or `time_ms`) — ends the shot with these numbers (time up to 600 s, weight up to 5000 g); without a weight, the recipe's |
 //! | POST | `/api/shot/abort[?shot_id=ID]` | ends the shot as a user abort (grinder skips it) |
 //! | POST | `/api/shot/start` | starts a shot without a grinder request (an E64 WS sees a flush; an E65/E80 nothing) |
 //! | POST | `/api/machine` | patch the `ON`-state mako fields, e.g. `{"TANK_LEVEL":0}` |
@@ -724,7 +724,8 @@ fn change_error(e: &ChangeError) -> Response {
 }
 
 /// A measured shot as a person enters it. Time is required; the weight is
-/// in grams. Without one (or with 0), the machine uses the recipe weight.
+/// in grams, up to 5000. Without one (or with 0), the machine uses the
+/// recipe weight.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ShotInput {
     pub(crate) time_s: Option<f64>,
@@ -747,6 +748,9 @@ impl ShotInput {
             .filter(|t| *t <= ShotResult::MAX_TIME)
             .ok_or("time must be between 0 and 600 seconds")?;
         let weight = self.weight_g.or(self.volume_ml).unwrap_or(0.0);
+        if !(0.0..=ShotResult::MAX_WEIGHT_G).contains(&weight) {
+            return Err("weight must be between 0 and 5000 grams");
+        }
         Ok(ShotResult::new(time, weight))
     }
 }
