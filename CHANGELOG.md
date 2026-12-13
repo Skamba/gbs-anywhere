@@ -42,6 +42,11 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
 - A delayed result or abort in the app can no longer end the next shot (#92).
 - Manual entry flags invalid times and weights and keeps them for correction (#93).
 - The app resumes live updates after a stalled state or events request (#94).
+- Security updates of the locked dependencies: serde_json 1.0.157, as one
+  request with a crafted JSON body could stop gbs-anywhere
+  (RUSTSEC-2026-0650), and rustls-webpki, crypto-bigint, ctutils,
+  webpki-root-certs and url for their advisories; yanked versions are
+  replaced too.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
