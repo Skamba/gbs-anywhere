@@ -134,7 +134,7 @@ async fn handle(
 
     let reply: Value = match &req {
         GrinderRequest::Identity => x.with(|m, _| json!(m.identity())),
-        GrinderRequest::PollMako => x.with(|m, now| m.mako_json(now)),
+        GrinderRequest::PollMako => x.with(|m, now| m.grinder_poll(now)),
         GrinderRequest::GrindResult(g) => {
             tracing::debug!(
                 "grinder grind result: beverage {:?} g, filter {:?}",

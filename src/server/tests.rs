@@ -242,6 +242,42 @@ async fn grinder_accepts_a_shot_entered_in_the_app() {
 }
 
 #[tokio::test]
+async fn a_result_waits_for_the_grinder_to_poll_again() {
+    let base = start().await;
+    let mut grinder = Grinder::new(&base);
+    grinder.poll().await;
+    grinder
+        .post(PATH_BREWRATIO, json!({ "SYNC_BEVERAGE_WEIGHT": 36.0 }))
+        .await;
+    grinder.model.request_start();
+    grinder
+        .post(PATH_SCRIPTS_EXECUTE, json!({ "ID": START_BREW_SCRIPT_ID }))
+        .await;
+    grinder.poll().await;
+    let shot = json!({ "time_s": 30, "weight_g": 36 });
+    let (code, _) = call(
+        reqwest::Method::POST,
+        format!("{base}/api/shot/result"),
+        Some(shot),
+    )
+    .await;
+    assert_eq!(code, 200);
+    // The grinder is away for well over the 300 ms hold; the app keeps
+    // looking at the state meanwhile.
+    for _ in 0..8 {
+        let _: Value = grinder.get("/api/state").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let state: Value = grinder.get("/api/state").await;
+    assert_eq!(state["shot"]["phase"], "finishing", "kept for the grinder");
+    grinder.poll().await;
+    assert_eq!(grinder.accepted, Some(30_000));
+    // Seen: ready once the hold is over.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(grinder.poll().await.status, MachineStatus::On);
+}
+
+#[tokio::test]
 async fn a_weight_sent_as_volume_ml_still_counts() {
     // Its name in 0.2.1: without it, the shot would get the recipe weight.
     // Sent with `weight_g`, as a client in between might, `weight_g` wins.

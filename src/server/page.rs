@@ -418,6 +418,7 @@ mod tests {
                     weight_g: 36.0,
                 },
                 aborted: false,
+                unseen: false,
             },
         ];
         for phase in all {

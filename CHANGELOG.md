@@ -67,6 +67,10 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
 - A damaged date in `history.json` (a year past 9999) no longer stops a
   debug build at startup or gives a wrong running time: the time is left
   unknown.
+- A shot reported while the E64 WS's polls are away (a WiFi drop longer
+  than the finishing hold) is no longer lost: it stays finishing until a
+  poll sees it, at most a minute longer. Before, the history said it
+  succeeded while the grinder never took it.
 
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
