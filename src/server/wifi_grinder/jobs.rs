@@ -2,6 +2,7 @@
 //! of the machine, is held open on the grinder while the shot is pulled, and
 //! gets the shot (or its cancellation) as its answer.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -409,14 +410,28 @@ impl WifiGrinder {
         let Some(held) = self.jobs.current.take_if(|h| rec.seq > h.after_seq) else {
             return false;
         };
+        let secs = |ms: u32| f64::from(ms) / 1000.0;
+        // Too long for the grinder, which would learn from the shorter time
+        // sent in its place: cancelled, it leaves the grind setting alone.
+        let (result, time_ms, grams, reason) = if held.job.would_mislead(time_ms) {
+            let reason = format!("{:.1} s is longer than it can take", secs(time_ms));
+            (BrewResult::Canceled, 0, 0.0, Cow::from(reason))
+        } else {
+            (result, time_ms, grams, Cow::from(reason))
+        };
         let event_uuid = uuid::Uuid::new_v4().to_string();
         let done = BrewDone::new(pairing_id, &held.job, result, time_ms, grams, event_uuid);
         let line = match result {
-            BrewResult::Success => format!(
-                "sent {:.1} s, {:.1} g",
-                f64::from(time_ms) / 1000.0,
-                done.mass_final_mg as f64 / 1000.0
-            ),
+            BrewResult::Success => {
+                let sent = done.duration_final_ms;
+                let grams = done.mass_final_mg as f64 / 1000.0;
+                let mut line = format!("sent {:.1} s, {grams:.1} g", secs(sent));
+                if sent < time_ms {
+                    let took = secs(time_ms);
+                    line += &format!(" (the shot took {took:.1} s, longer than it can take)");
+                }
+                line
+            }
             BrewResult::Canceled => format!("told the grinder the shot was cancelled ({reason})"),
         };
         self.jobs.answer = Some(Answer {

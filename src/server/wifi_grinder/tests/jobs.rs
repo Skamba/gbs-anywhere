@@ -266,6 +266,51 @@ async fn the_jobs_target_time_sets_the_shot_window() {
 }
 
 #[tokio::test]
+async fn a_shot_too_long_for_the_grinder_never_reaches_it_as_a_fast_one() {
+    // Target, shot, what the grinder gets, and the status line.
+    for (target_ms, secs, duration, result, line) in [
+        (
+            45_000,
+            82.315,
+            65_535,
+            "Success",
+            "sent 65.5 s, 29.4 g (the shot took 82.3 s, longer than it can take)",
+        ),
+        // 65.5 s would count as a fast shot for this target.
+        (
+            80_000,
+            85.0,
+            0,
+            "Canceled",
+            "told the grinder the shot was cancelled (85.0 s is longer than it can take)",
+        ),
+    ] {
+        let (server, fake) = Setup::new(Fake::default()).start().await;
+        server.record_history(None).unwrap();
+        wait_for("pairing", || paired(&server)).await;
+        let mut long = job("g-1", 30_000);
+        long["durationExpectedMs"] = json!(target_ms);
+        fake.lock().unwrap().jobs.push(long);
+        wait_for("the brew", || brewing(&server)).await;
+
+        report(&server, secs, 29.4);
+        wait_for("the answer", || wifi(&server).detail == line).await;
+        {
+            let f = fake.lock().unwrap();
+            let done = &f.calls_to(wifi::PATH_BREW_DONE)[0];
+            assert_eq!(done["durationFinalMs"], duration, "{secs} s");
+            assert_eq!(done["result"], result, "{secs} s");
+        }
+        // The history keeps the shot as measured, as one the grinder ignores.
+        wait_for("the history", || server.history().list().len() == 1).await;
+        let shot = server.history().list()[0].clone();
+        assert_eq!(shot.outcome, ShotOutcome::Succeeded);
+        assert_eq!(shot.time_ms, Some((secs * 1000.0) as u32));
+        assert_eq!(shot.in_grinder_range, Some(false));
+    }
+}
+
+#[tokio::test]
 async fn an_aborted_shot_is_cancelled() {
     let (server, fake) = Setup::new(Fake::default()).start().await;
     wait_for("pairing", || paired(&server)).await;

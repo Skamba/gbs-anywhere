@@ -47,6 +47,13 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   (RUSTSEC-2026-0650), and rustls-webpki, crypto-bigint, ctutils,
   webpki-root-certs and url for their advisories; yanked versions are
   replaced too.
+- E65/E80: a shot longer than 65.5 s no longer reaches the grinder as a much
+  shorter one (82.3 s as 16.8 s), from which it could grind finer after a shot
+  that was already too slow (#88). It is sent as 65.5 s, which the grinder
+  ignores as too long; for a recipe with a **Brew Time** over about 50 s,
+  which would let it adjust from 65.5 s, the shot is sent as cancelled. The
+  app and the history keep the measured time, and `grinder.shot_range` in
+  `GET /api/state` goes up to 65,535 ms at most.
 - La Marzocco: a coffee made before the knob press is no longer reported
   as the shot when the cloud's first answer came without its list; a flush
   marked invalid right after the shot no longer hides the shot; a refused
