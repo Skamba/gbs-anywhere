@@ -1,5 +1,5 @@
 ---
-description: Prepare a gbs-anywhere release X.Y.Z (version bump and CHANGELOG in a pull request, then the tag after merging, then the wiki). Only when asked for a release.
+description: Prepare a gbs-anywhere release X.Y.Z (version bump and CHANGELOG in a pull request, then the tag after merging, and the wiki). Only when asked for a release.
 argument-hint: X.Y.Z
 disable-model-invocation: true
 ---
@@ -31,6 +31,9 @@ before every push and before the tag.
   person upgrading would: breaking changes first and complete.
 - Look through README.md for wording tied to the old version, such as a
   feature said to be only in the `nightly` image.
+- Bring the pages in `wiki/` that the CHANGELOG section touches in line with
+  it: setup steps, menu paths, flags, version numbers, pictures that no
+  longer match.
 - Run the checks from "Done means" in AGENTS.md.
 - Commit as `Release $ARGUMENTS`, with a body that names the main changes.
 - Ask before pushing the branch and opening the pull request.
@@ -49,13 +52,8 @@ Only once the person says it is merged:
 
 ## 4. The wiki
 
-Once that run has published the release:
-
-- The [wiki](https://github.com/Skamba/gbs-anywhere/wiki) describes the
-  latest release. Ask who updates it this time: if someone else keeps it,
-  tell the person to let them know the release is out, and stop here.
-- Clone `https://github.com/Skamba/gbs-anywhere.wiki.git` and bring the
-  pages that the release's CHANGELOG section touches in line with it:
-  setup steps, menu paths, flags, screenshots that no longer match.
-  The rules in "Public repository wording" apply there too.
-- Ask before pushing the wiki.
+`wiki.yml` publishes `wiki/` when the release's pull request is merged. Look
+at that run and at a changed page of the
+[wiki](https://github.com/Skamba/gbs-anywhere/wiki). If the run stopped
+because the wiki was edited on GitHub, bring that edit into `wiki/` in a pull
+request; ask before running the workflow with `overwrite`.

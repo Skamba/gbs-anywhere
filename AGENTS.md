@@ -44,6 +44,8 @@ file is for agents changing the code.
   its texts, one file per language. At startup `server/page.rs` fills the
   texts and the version (`PAGE_VERSION`) into `app.js`, then the styles and
   the script into `index.html`, so the page still comes in one response.
+- `wiki/`: the pages and pictures of the wiki (see
+  [Git and releases](#git-and-releases)).
 - `src/main.rs`: flags and startup only. `src/lib.rs`: the crate root and
   `version()`.
 - `packaging/`: the release builds besides the image. `build-release.sh`
@@ -272,10 +274,16 @@ messages and pull requests:
   after merging, tag that commit `vX.Y.Z` and push the tag. CI stops the
   release if the tag, Cargo.toml and CHANGELOG.md disagree. Release tags
   cannot be moved or deleted.
-- Every release updates the [wiki](https://github.com/Skamba/gbs-anywhere/wiki)
-  (its own repository, `gbs-anywhere.wiki`): once the release is out, bring
-  the pages its changes touch in line with it. README.md links there for new
-  users, so the wiki describes the latest release, not `main`.
+- `wiki/` is the source of the
+  [wiki](https://github.com/Skamba/gbs-anywhere/wiki): when a merge to `main`
+  changes it, `wiki.yml` publishes it. Don't edit the wiki on GitHub: the
+  workflow then stops until that edit is in `wiki/` too. README.md links
+  there for new users, so the wiki describes the latest release, not `main`:
+  changes to `wiki/` for something unreleased go into the release's pull
+  request. The step-by-step guides are only in the wiki; README.md keeps the
+  quick start and the reference (network, options, API). Pages link to each
+  other by name (`[E64 WS](E64-WS)`) and to pictures by their
+  `raw.githubusercontent.com/wiki/…` address.
 - Commit messages have an imperative subject line of at most about 70
   characters and a body that explains why.
 

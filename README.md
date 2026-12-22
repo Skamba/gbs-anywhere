@@ -3,393 +3,190 @@
 Grind-by-Sync for the Mahlkönig **E64/E65/E80** GbS grinders
 (**E64 WS, E65W, E65T, E80W, E80T**) with any espresso machine
 
-Grind-by-Sync (GbS) lets the grinder dial itself in: after each shot it
-compares the extraction time with the recipe's target and adjusts its grind
-setting. Normally that needs a connected espresso machine to report the shot:
-Mahlkönig's own Xenia for the E64 WS, or one of the few supported machines for
-the E65/E80 GbS. gbs-anywhere takes that place: you pull the shot on your own
-machine, time and weigh it with your own scale, enter the numbers on your
-phone, and the grinder adjusts as usual.
+With Grind-by-Sync (GbS), the grinder sets its grind by itself: after each
+shot it compares the time with the recipe's target and adjusts. Normally that
+needs a connected espresso machine to report the shot: Mahlkönig's own Xenia
+for the E64 WS, or one of the few supported machines for the E65/E80 GbS.
 
-The two grinder families connect differently:
+gbs-anywhere takes that machine's place, so you can use your own:
 
-| grinder | how it connects | setup |
-|---|---|---|
-| E64 WS | polls gbs-anywhere as its "Xenia" | [Set up the E64 WS](#set-up-the-e64-ws) |
-| E65W, E65T, E80W, E80T GbS | gbs-anywhere pairs with the grinder over its Local WiFi | [Set up an E65/E80 GbS](#set-up-an-e65e80-gbs) |
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/shot-loop.svg" width="420" alt="A loop of four steps: 1. Grind with a GbS recipe. 2. Pull the shot, time it and weigh it. 3. Send both on your phone. 4. The grinder adjusts for the next shot.">
+</p>
+
+An [integration](#integrations) can report the time and weight for you.
+
+It runs on a computer that stays on, such as a Raspberry Pi, NAS or PC. A
+phone can't run it; it only opens the app's web page.
 
 Tested with the E64 WS and the E65W GbS; the other E65/E80 GbS models offer
 the same Local WiFi pairing.
 
-**New here? Start with the [wiki](https://github.com/Skamba/gbs-anywhere/wiki):**
-setup for each grinder and integration, daily use and troubleshooting, step
-by step. This README is the reference.
-
 > Not affiliated with Mahlkönig or Hemro.
+
+## Documentation
+
+The **[wiki](https://github.com/Skamba/gbs-anywhere/wiki)** has the step-by-step guides, with recordings of the app:
+
+| I want to | Page |
+|---|---|
+| install or update it on a PC, server, NAS or Raspberry Pi | [Installation](https://github.com/Skamba/gbs-anywhere/wiki/Installation) |
+| connect an E64 WS | [E64 WS](https://github.com/Skamba/gbs-anywhere/wiki/E64-WS) |
+| pair an E65W, E65T, E80W or E80T GbS | [E65 and E80 GbS](https://github.com/Skamba/gbs-anywhere/wiki/E65-and-E80-GbS) |
+| enter shots, read the history, change settings | [App guide](https://github.com/Skamba/gbs-anywhere/wiki/App-guide) |
+| have shots reported by themselves | [La Marzocco cloud](https://github.com/Skamba/gbs-anywhere/wiki/La-Marzocco-cloud), [Half Decent Scale](https://github.com/Skamba/gbs-anywhere/wiki/Half-Decent-Scale) |
+| fix a problem | [Installation](https://github.com/Skamba/gbs-anywhere/wiki/Installation#if-it-doesnt-work), [E64 WS](https://github.com/Skamba/gbs-anywhere/wiki/E64-WS#if-it-doesnt-work), [E65/E80 pairing](https://github.com/Skamba/gbs-anywhere/wiki/E65-and-E80-GbS#if-pairing-doesnt-work), [E65/E80 shots](https://github.com/Skamba/gbs-anywhere/wiki/E65-and-E80-GbS#if-shots-dont-arrive) |
+
+The wiki describes the latest release. This README is the short version and
+the reference for the [options](#options) and the [API](#control-api); the
+[changelog](CHANGELOG.md) lists what changed.
 
 ## Run it
 
-**On a Raspberry Pi, the easiest way** is
-[gbs-anywhere-pi](https://github.com/Skamba/gbs-anywhere-pi): an SD card
-image with gbs-anywhere already installed. Write it to a card with Raspberry
-Pi Imager, start the Pi, and open the app on your phone, with no screen,
-keyboard or command line needed. Its README lists the Pi models it supports
-and takes you through the steps.
+**Easiest, with no command line: a Raspberry Pi** with the ready-made SD card
+from [gbs-anywhere-pi](https://github.com/Skamba/gbs-anywhere-pi), also if you
+have no computer that stays on yet:
+[what to buy and do](https://github.com/Skamba/gbs-anywhere/wiki/Installation#raspberry-pi).
+The app is then at `http://gbs-anywhere.local/`.
 
-On any computer on the same network as the grinder (PC, NAS, Raspberry Pi),
-with Docker:
+**With Docker**, on any computer (amd64 or arm64) on the same network as the
+grinder:
 
 ```sh
 docker run -d --name gbs-anywhere --restart unless-stopped \
   -p 80:80 -v gbs-anywhere:/data ghcr.io/skamba/gbs-anywhere
 ```
 
-Then open the app and tap **Set up grinder ›** on the Start tab: it asks
-which grinder you have and takes you through its steps. For an E65/E80 GbS
-you can instead add `-e GRINDER_HOST=<the grinder's IP>` before the image
-name (see [Set up an E65/E80 GbS](#set-up-an-e65e80-gbs)).
+Keep the `/data` volume: it holds what you set up in the app, the shot
+history and the E65/E80 pairing. `latest` is the newest release; pin one with
+e.g. `:0.5`, or follow `:nightly`, built each night from `main`.
 
-The `/data` volume keeps what you set up in the app (integrations and
-[settings](#settings-in-the-app)), the shot history and the E65/E80 pairing
-across restarts, so keep it. From source, with Rust installed,
-`cargo run --release -- --config gbs-anywhere.json` does the same, with two
-differences: on Linux, port 80 needs root or `CAP_NET_BIND_SERVICE` (or pick
-another port with `-p`, for an E65/E80), and the console prompt and a
-second copy of the app and API on `127.0.0.1:8787`, for this computer
-only, are on; the image turns both off (`--no-stdin --control off`).
+**Without Docker**, on 64-bit Raspberry Pi OS, Debian 12 or newer, or Ubuntu
+24.04 or newer, install the Debian package from the
+[latest release](https://github.com/Skamba/gbs-anywhere/releases/latest)
+([steps](https://github.com/Skamba/gbs-anywhere/wiki/Installation#without-docker)). Each release also has the plain
+binary (`gbs-anywhere-<version>-linux-<arch>.tar.gz`), for other Linux
+systems with glibc 2.36 or newer.
 
-**Without Docker**, on a Raspberry Pi with 64-bit Raspberry Pi OS (Pi 3,
-4, 5, Zero 2 W), Debian 12 or newer, or Ubuntu 24.04 or newer, install the
-Debian package from the
-[latest release](https://github.com/Skamba/gbs-anywhere/releases/latest):
-`arm64` for a Raspberry Pi, `amd64` for a PC. In the folder you downloaded
-it to:
+Then open `http://<the computer's IP>/` on your phone, for example
+`http://192.168.1.20/`, and tap **Set up grinder ›** on the Start tab. It
+asks which grinder you have and takes you through its steps.
 
-```sh
-sudo apt install ./gbs-anywhere_<version>-1_arm64.deb
-```
+- Tell your router to always give the computer the same address (a "DHCP
+  reservation").
+- An **E64 WS** connects to the computer on port 80, so that port must be free and
+  allowed in the firewall.
+- gbs-anywhere connects to an **E65/E80 GbS** (on its port 30001), so give
+  the grinder a reservation too. The app can then run on
+  [another port](https://github.com/Skamba/gbs-anywhere/wiki/Installation#port-80-is-already-in-use).
 
-This runs gbs-anywhere as the `gbs-anywhere` service on port 80 and starts
-it at boot, with the same flags as the image. What you set up in the app,
-the shot history and the E65/E80 pairing are kept in
-`/var/lib/gbs-anywhere`. Environment variables such as `GRINDER_HOST`, and
-extra flags in `GBS_ANYWHERE_ARGS` (say `GBS_ANYWHERE_ARGS=-p 8080`), go in
-`/etc/default/gbs-anywhere`; run `sudo systemctl restart gbs-anywhere`
-after changing it. `journalctl -u gbs-anywhere` shows the log. To update,
-install the newer package the same way. `sudo apt remove gbs-anywhere`
-keeps your data, and `sudo apt purge gbs-anywhere` deletes it as well. Each
-release also has the plain binary
-(`gbs-anywhere-<version>-linux-<arch>.tar.gz`), for other Linux systems
-with glibc 2.36 or newer.
+More on each kind of computer, updating and backups:
+[Installation](https://github.com/Skamba/gbs-anywhere/wiki/Installation).
 
-Give the computer a fixed IP or a DHCP reservation in your router, as your
-phone needs its address (e.g. `192.168.1.20`). Then, depending on the
-grinder:
+### Set up the E64 WS
 
-- **E64 WS:** the grinder needs the computer's address too, and polls it
-  on port 80, so port 80 must be free and allowed in the firewall.
-- **E65/E80 GbS:** gbs-anywhere polls the grinder (on its port 30001), so
-  give the grinder a fixed IP or reservation as well. The app can then run
-  on any port (`-p 8080:80` in Docker, `-p 8080` from source), which only
-  your phone needs to reach.
+The E64 WS uses 2.4 GHz WiFi only. On the grinder: **Connectivity → Machine To Machine → Enable Xenia**, then
+**Configuration → Edit Host** and enter the computer's IP address. Turn on
+**Enable GbS** in your recipe. Step by step, with help if it doesn't work:
+[E64 WS](https://github.com/Skamba/gbs-anywhere/wiki/E64-WS).
 
-gbs-anywhere is for your home network: the app has no login, so don't make
-it reachable from the internet (no port forwarding to it). `-p 80:80` opens
-the port on every network the computer is on; on a NAS or server with more
-than one, `-p 192.168.1.20:80:80` keeps it to the home network. Open the app
-by the computer's IP address or a home-network name: a name without a dot,
-or one ending in `.local`, `.localhost`, `.lan`, `.home`, `.home.arpa`,
-`.internal`, `.localdomain` or `.fritz.box`. Any other name, such as a Tailscale
-name like `gbs.tail1234.ts.net`, needs `--allow-host`, with the name given in
-full. Behind a reverse proxy, pass the `Host` header through and allow the
-proxy's name the same way.
+### Set up an E65/E80 GbS
 
-`latest` is the newest release; pin one with e.g. `:0.5`, or follow
-`:nightly`, built each night from `main`. The app shows its version under
-**Status** (and at the bottom of the other tabs); what changed is in
-[CHANGELOG.md](CHANGELOG.md).
+Pair once: **Set up grinder ›** in the app takes you through it, and the
+grinder restarts on the way, which takes about 4 minutes. Turn on
+**Enable GbS** in your recipe. Step by step, with help if it doesn't work:
+[E65 and E80 GbS](https://github.com/Skamba/gbs-anywhere/wiki/E65-and-E80-GbS).
 
-**Update check.** One minute after it starts, and then once a day,
-gbs-anywhere asks GitHub for its latest release, and the gbs-anywhere card
-under **Status** says when a newer one is out and when it last looked.
-Opening the **Status** tab, or tapping **Check now** on that card, asks
-right away (at most once a minute: **Check now** is greyed out for a minute
-after each look), as does turning the check on in the app, so the card is
-current rather than up to a day old. GitHub sees the
-request like any other, including your IP address; it carries nothing but
-the gbs-anywhere version. Turn it off under **Status → Settings**, or with
-`--update-check off` (`UPDATE_CHECK=off` in Docker). It goes through a proxy
-if `HTTPS_PROXY` is set; the link to an E65/E80 grinder never does.
+## Pull a shot
 
-**To update** with Docker, get the new image and re-create the container
-with the same command and volume:
-`docker pull ghcr.io/skamba/gbs-anywhere` (or the tag you run),
-`docker rm -f gbs-anywhere`, then the `docker run` above. The `/data` volume
-keeps everything you set up, and an app left open reloads itself once the
-new version answers and nothing is being typed in it.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot-e65.webp" width="280" alt="The app during a shot with an E65/E80 GbS: it notices the grind, you enter 24 seconds and 36 grams and tap Send, and it says the shot was 4 seconds too fast, so finer next time.">
+</p>
 
-## Set up the E64 WS
+Grind with a GbS recipe (on an E64 WS, press the knob when it asks for it and
+start the shot right away). Time the shot from pump start, weigh the cup,
+enter both and tap **Send**. Without a weight, the recipe's weight is used.
 
-The grinder treats gbs-anywhere as a Xenia, so the menus below say "Xenia".
+The grinder doesn't learn from every shot:
 
-**Connect the grinder**
+- **E64 WS:** Shots of 10 s or less and over 80 s are ignored.
+- **E65/E80 GbS:** The grinder adjusts only from a shot over 10 s and within
+  15 s of the recipe's **Brew Time** (for 28 s: over 13 s, up to 43 s; for
+  20 s: over 10 s, up to 35 s). It can't take a time over 65.5 s: a longer
+  shot reaches it as 65.5 s, or as cancelled when the recipe's **Brew Time**
+  is so long that it would adjust from that. The History keeps the time you
+  measured.
+- Neither adjusts from an aborted shot.
 
-The app takes you through these steps too: tap **Set up grinder ›** on the
-Start tab and choose **E64 WS**. It shows the address to enter, also when
-the app was opened by name, and it says when the grinder is connected. In
-Docker it sees only the container's own address (unless the container uses
-the host's network): when the address is in Docker's range (172.17.x.x to
-172.31.x.x), it says so and asks for the computer's address, which your
-router's list of devices shows.
-
-1. Put the grinder on the same network as the computer running gbs-anywhere.
-   The E64 WS only supports 2.4 GHz WiFi.
-2. On the grinder, open the main menu (lower-left button on the home screen).
-3. Go to **Connectivity → Machine To Machine → Enable Xenia**.
-4. Open **Configuration → Edit Host**. The scan will not find gbs-anywhere,
-   so enter the hostname by hand: the computer's IP address, e.g.
-   `192.168.1.20`. An IP is more reliable than a `.local` name.
-5. Within a few seconds the status at the top right of the app turns
-   **Ready** (tap it: **Grinder connected**). The grinder polls every 2
-   seconds from then on.
-
-**Make a recipe use Grind-by-Sync**
-
-- New recipe: main menu → **Setup Assistance → Assisted Dial-in**, follow the
-  steps, save the recipe in a slot, answer **yes** to "Fine-tune with GbS?"
-  and choose **GbS**.
-- Existing recipe: open the recipe's menu and turn on **Enable GbS**, then set
-  **Brew Time** (target time), **Brew Weight** (target weight in the cup) and
-  **GbS start DD** (the grind setting to start from).
-
-A blue chain icon on the recipe means GbS is active.
-
-**Pull a shot**
-
-1. Open `http://<computer's IP>/` on your phone, e.g.
-   `http://192.168.1.20/`. While the grinder is polling, the status at the
-   top right says **Ready** and **System status** on the Start tab lists
-   **Grinder connected**.
-2. Grind with a GbS recipe.
-3. When the grinder says "Press grinder rotary knob to start brewing.", press
-   the knob and start the shot on your machine right away.
-4. Time the shot from pump start (always use the same timer), weigh the cup,
-   and enter both in the app. Tap **Send**.
-5. The grinder shows its new grind setting.
-
-Shots of 10 s or less and over 80 s are ignored by the grinder, as is an
-aborted shot.
-
-## Set up an E65/E80 GbS
-
-These grinders don't poll a machine. Over the grinder's Local WiFi (under
-**Machine To Machine → GBS COFFEE MACHINES**) the machine pairs with the
-grinder and answers its request after every Grind-by-Sync grind.
-gbs-anywhere does this once it knows the grinder's address, which is in the
-grinder's own WiFi settings, e.g. `192.168.1.30`: enter it in the app, or
-start gbs-anywhere with it (`GRINDER_HOST` in Docker, `--grinder` from
-source). gbs-anywhere talks to the grinder on port 30001 over HTTPS.
-
-**Pair the grinder**
-
-1. Put the grinder on the same network as the computer running gbs-anywhere.
-   On the grinder, leave the other machines under **GBS COFFEE MACHINES**
-   off, and set **Grouphead Selection** to **Grouphead 1** (or **All**):
-   Grind-by-Sync only learns from shots of the selected group, and
-   gbs-anywhere is a one-group machine.
-2. On the Start tab, tap **Set up grinder ›** under System status and
-   choose **E65 / E80**: the setup goes on with the grinder's address.
-   With the address already set
-   (with **Change IP address** in the ⋮ menu of the grinder card under
-   **Status**, or when starting gbs-anywhere), System status says the
-   grinder is not set up, or that it is pairing once the grinder shows a
-   Pairing Code: tap **Set up grinder ›** there, or **Set up** on the
-   grinder card under Status.
-3. **Set up grinder** takes you through five steps with the grinder's own
-   menu names: enable Local WiFi, start pairing under **Configuration**,
-   compare the **Pairing Code** in the app with the grinder's and accept
-   **gbs-anywhere** on the grinder, then wait while the grinder may restart,
-   and confirm the pairing. Keep your phone at the grinder. The steps
-   follow what gbs-anywhere sees and what you answered, so a reload picks
-   up where you were.
-
-A restart needs no new pairing, and neither does a new address for the
-grinder. The grinder card under Status then shows the **Pairing ID**; to
-pair again, **Clear pairing** in its ⋮ menu opens the setup, which starts
-by clearing the pairing on the grinder.
-
-<details>
-<summary><b>If pairing doesn't work</b></summary>
-
-gbs-anywhere checks the pairing 30 s after you tap **Accepted** in the
-app, and sends the grinder nothing until then. Without the tap, it checks
-every 40 s, and the setup keeps waiting for the tap. If the grinder hasn't
-accepted gbs-anywhere by the check, gbs-anywhere waits for the accept and a
-new tap. If the grinder lists gbs-anywhere more than once, accept the
-entry with the Pairing Code the app shows; it may be further down. The app
-shows only the code gbs-anywhere has open now, and says so when a new one
-replaces the code you were comparing. With a pairing file
-(`--grinder-pairing-file`, the default with `--config`), a restart of
-gbs-anywhere goes on with the request the grinder has open, with the same
-Pairing Code, rather than adding gbs-anywhere to its list again. If the
-grinder shows **Timeout** next to **Start Pairing**, its
-pairing search ended: tap **Start Pairing** again. The grinder may freeze
-and restart: its LED pulses red, then
-white. When a pairing check goes unanswered, gbs-anywhere
-sends the grinder nothing for 3 minutes, then checks again; the setup waits
-with you (or, while you restart the grinder after a pairing that wasn't
-saved, goes on with the next try). Then:
-
-- **Configuration shows a Pairing ID** (and gbs-anywhere as the name): the
-  pairing is made. The setup asks for that number and checks it with the
-  grinder. (It is also under **Diagnosis**, after the serial number.
-  `GRINDER_PAIRING_ID` sets it from the command line, unchecked.)
-- **No Pairing ID under Configuration:** the pairing wasn't kept. It can't
-  be brought back; the setup says so and asks you to restart the grinder
-  before the next try, then starts again at step 2 with a new Pairing Code.
-  The restart also clears the grinder's list of pairing requests, so it
-  shows only the new one. **Enable** may be off again after the restart.
-  It can take several tries.
-
-A pairing seems to stick more easily on an idle grinder: don't grind right
-before or while you pair, and leave the grinder alone after you accept
-until it has fully started again. Once a pairing sticks, avoid **Clear
-Pairing**, as it means pairing anew.
-
-The wiki's [E65 and E80 GbS page](https://github.com/Skamba/gbs-anywhere/wiki/E65-and-E80-GbS#if-pairing-doesnt-work)
-has the long version and other fixes.
-
-</details>
-
-**Make a recipe use Grind-by-Sync** as on the E64 WS: turn on **Enable GbS**
-and set **Brew Time**, **Brew Weight** and **GbS start DD**.
-
-**Pull a shot**
-
-There is no knob press: the Grind-by-Sync grind itself tells gbs-anywhere a
-shot is coming. Pull the shot and enter its time and weight in the app
-(`http://<computer's IP>/`), or let an [integration](#integrations) report
-it. The grinder waits for it up to the shot window (3 minutes unless changed
-in the app's settings or with `--shot-window-s`); if you grind again first,
-the shot counts for the newer grind, and the History lists the earlier one
-as discarded.
-
-The grinder adjusts only from a shot over 10 s and within 15 s of the
-recipe's **Brew Time** (for 28 s: over 13 s, up to 43 s; for 20 s: over
-10 s, up to 35 s), and not from an aborted shot. It can't take a time over
-65.5 s: a longer shot reaches it as 65.5 s, or as cancelled when the recipe's
-**Brew Time** is so long that it would adjust from that. The History keeps the
-time you measured.
-
-**On an ESP32-S3 instead of a computer**
-
-[gbs-anywhere-esp32](https://github.com/zpmdd/gbs-anywhere-esp32) is a
-separate, experimental firmware that does the same job on an ESP32-S3 board,
-with shots reported by La Marzocco cloud. You pair the grinder with
-gbs-anywhere once, then move the pairing to the board. It is a community
-project and not part of this repository; please report its issues there.
+If you grind again on an E65/E80 before the shot is reported, the shot counts
+for the newer grind, and the History lists the earlier one as **Discarded**.
+The [App guide](https://github.com/Skamba/gbs-anywhere/wiki/App-guide) covers the rest of the app: aborting a shot,
+the history, the log and the settings.
 
 ## Integrations
 
-Entering the numbers on your phone is the default and needs no setup.
-Optionally, let an *integration* report the shot instead: a vendor cloud, a
-connected scale, a home-automation hub. After the knob press (on an E65/E80
-GbS: after the grind) it waits for the shot, then sends its time and weight
-to the grinder by itself. If it has not reported the shot a minute after it
-should have ended (the recipe's brew time, else 30 s; sooner with a short
-shot window), or it is not working, the app says so and shows the fields to
-enter the shot on your phone; whichever comes first wins, also when several
-integrations run at once.
+An *integration* reports the shot's time and weight by itself. It is
+optional: entering the numbers on your phone needs no setup and keeps working
+next to it. The first report counts.
 
-Under **Status → Machine integrations**, tap **+**, pick one and
-fill in its form. Each integration gets a card showing whether it is ready
-and what it last sent; its ⋮ menu has **Reconnect** and **Edit**, and
-**Delete** for those added in the app. **Reconnect** starts it over with its
-settings, as saving them does; while the card shows an error, it offers the
-same as **Try again now**, for when you fixed the cause and don't want to
-wait for its next try. Integrations added in the app are saved, with their
-passwords, in `/data` (from source: the `--config` file); without one they
-last until the next restart. Up to 16 can run at once.
+| integration | reads | setup | reference |
+|---|---|---|---|
+| La Marzocco cloud | time and weight from a connected La Marzocco's coffee log | [wiki](https://github.com/Skamba/gbs-anywhere/wiki/La-Marzocco-cloud) | [flags, how it works](src/integration/la_marzocco/README.md) |
+| Half Decent Scale | time from first drops and weight, from a Half Decent Scale over WiFi | [wiki](https://github.com/Skamba/gbs-anywhere/wiki/Half-Decent-Scale) | [flags, how it works](src/integration/half_decent/README.md) |
 
-An integration added in the app can be changed there too. Its passwords are
-never shown again; leave a password empty to keep the saved one.
+Add one in the app under **Status → Machine integrations → +**; up to 16 can
+run at once. Flags and environment variables work too, and the app can take
+such an integration over later (**Edit → Move into the app**). From then on
+its flags are ignored for as long as it is in the app.
 
-Integrations can also be set with flags or environment variables. Those show
-"From the start settings" and can only be turned off by removing the flags.
-To change one in the app, choose **Edit**: with a settings file, the app
-offers to move it there, settings and password included, so there is nothing
-to type again. From the next start on its flags are ignored for as long as
-it is in the app (the log says so at each start, with a warning when they
-differ from the app's) and can be removed whenever it suits you. Deleting it
-in the app lets the flags start it again at the next start, if they are
-still set.
+To add support for another machine or scale, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-| integration | reads | setup |
-|---|---|---|
-| La Marzocco cloud | time and weight from a connected La Marzocco's coffee log | [src/integration/la_marzocco](src/integration/la_marzocco/README.md) |
-| Half Decent Scale | time from first drops and weight, from a Half Decent Scale over WiFi | [src/integration/half_decent](src/integration/half_decent/README.md) |
+**On an ESP32-S3 instead of a computer:**
+[gbs-anywhere-esp32](https://github.com/zpmdd/gbs-anywhere-esp32) is a
+separate, experimental firmware for an E65/E80 GbS with shots from La Marzocco
+cloud. It is a community project and not part of this repository; please
+report its issues there.
 
-## Settings in the app
+## Network and privacy
 
-Three settings can be changed in the app, so the command line can stay as
-it is: the grinder's address on the grinder card under **Status** (its ⋮
-menu), the other two under **Status → Settings**.
+gbs-anywhere is for your home network. **The app has no login**: anyone on
+your network who can open it can report shots, change integrations and
+settings, and read the log. So don't make it reachable from the internet (no
+port forwarding to it). Passwords are never sent back.
+[SECURITY.md](SECURITY.md) has the details.
 
-- **Time to pull the shot**: how long gbs-anywhere waits for a shot's time
-  and weight before it gives up on that shot (`--shot-window-s`, 3 minutes
-  unless set). In the app it goes from 0:30 to 60:00 minutes, or **No
-  limit**. − and + change it in 15 s steps (whole minutes above 10:00). To
-  type it, a whole number is minutes up to 60 and seconds above (`3` is
-  3:00, `150` is 2:30), and one with decimals is minutes (`2.5` is 2:30),
-  which works on a phone's number pad; `m:ss` (`2:30`) and a number with a
-  unit (`150 s`) work too. `0` is no limit.
-- **Grinder IP address** (**Enter IP address** or **Change IP address** in
-  the grinder card's ⋮ menu): the E65/E80 GbS to pair with (`--grinder`,
-  `GRINDER_HOST`), optionally with `:port`. A new address takes effect at
-  once and keeps the pairing. Saving the field empty removes the address and
-  stops pairing, also when `GRINDER_HOST` is set and after a restart
-  (without `GRINDER_HOST`, it only forgets the app's address, so one set
-  later counts).
-- **Update check**: whether gbs-anywhere looks for a newer release once a
-  day (see [Update check](#run-it); `--update-check`, `UPDATE_CHECK`, on
-  unless set).
-
-Under each one (for the address: in its form) the app says where its value
-comes from: the default, the start settings (a flag or environment
-variable), or set in the app. A
-setting changed in the app is saved in the settings file and wins over its
-flag from then on; without a settings file it lasts until the next restart.
-**Use start setting** forgets the app's value, so the flag or environment
-variable counts again, or the default when neither is set. For the grinder
-address, that is the way back to `GRINDER_HOST`, offered only when it is
-set; an empty field instead means no grinder, whatever `GRINDER_HOST` says.
-
-In the API (`PUT /api/settings`), `null` goes back to the start setting,
-like **Use start setting**. For `grinder_host` that is not the same as
-removing the address, which is `""`; without `GRINDER_HOST`, the two are
-the same.
-
-**Appearance** (System, Light, Dark) and **Language** (Auto, English,
-Deutsch) sit in the same card but are kept on each device: by default the app
-follows the device's light or dark mode and its language.
-
-The **History** tab shows the last 200 shots the grinder asked for, with
-their time, weight and target, and marks the ones the grinder ignored as
-too short or too long (kept in `history.json` next to the settings file).
-A grind that a newer one replaced before its shot came in, such as a purge
-before the dose on an E65/E80 GbS, is listed as **Discarded**. These are
-hidden until you turn them on: **+1** after the filters shows their filter.
-The **Log** card at the bottom of **Status** (also opened with **Log**
-next to the last error in System status) shows the last 1,000 lines of
-gbs-anywhere's log (INFO and up, as `docker logs` prints them by default),
-ready to copy into a bug report.
+- **One network only.** `-p 80:80` opens the port on every network the
+  computer is on. On a NAS or server with more than one,
+  `-p 192.168.1.20:80:80` keeps it to the home network.
+- **Host names.** The app opens by the computer's IP address or a
+  home-network name: one without a dot, or ending in `.local`, `.localhost`,
+  `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain` or `.fritz.box`.
+  Any other name, such as a Tailscale name like `gbs.tail1234.ts.net`, needs
+  `--allow-host` with the name in full. Behind a reverse proxy, pass the
+  `Host` header through and allow the proxy's name the same way.
+- **Update check.** gbs-anywhere asks GitHub for its latest release a minute
+  after it starts, once a day, and when you open the **Status** tab or tap
+  **Check now** (at most once a minute). GitHub sees the request like any
+  other, including your IP address; it carries nothing but the gbs-anywhere
+  version. Turn it off under **Status → Settings** or with
+  `--update-check off`. It goes through a proxy if `HTTPS_PROXY` is set; the
+  link to an E65/E80 grinder never does.
 
 ## Options
 
-Extra flags go after the image name (Docker), in `GBS_ANYWHERE_ARGS` (Debian
-package) or after `--` (cargo). A flag given again wins over the one before
-(lists such as `--allow-host` add up instead), so `--control 0.0.0.0:8787`
-there turns on the control address the image and the package turn off:
+Everything needed day to day can be set in the app: the grinder's address,
+the shot window, the update check and integrations. A value set there is
+saved in the settings file and wins over its flag; **Use start setting** goes
+back to the flag ([how settings work](https://github.com/Skamba/gbs-anywhere/wiki/App-guide#check-the-status-tab)).
+
+Extra flags go after the image name (Docker), in `GBS_ANYWHERE_ARGS` in
+`/etc/default/gbs-anywhere` (Debian package) or after `--` (cargo).
+Environment variables go before the image name with `-e`, or in that same
+file. A flag given again wins over the one before (lists such as
+`--allow-host` add up instead), so `--control 0.0.0.0:8787` there turns on
+the control address the image and the package turn off (with Docker, publish
+its port too, e.g. `-p 192.168.1.20:8787:8787`):
 
 | flag | default | what |
 |---|---|---|
@@ -408,7 +205,7 @@ there turns on the control address the image and the package turn off:
 | `--grinder <host>` | off | pair with this E65/E80 GbS over its Local WiFi; also `GRINDER_HOST`; an address set in the app wins |
 | `--grinder-pairing-file <file>` | `grinder-pairing.json` next to `--config`; off without `--config` | keeps that pairing, and a pairing request still open, across restarts; also `GRINDER_PAIRING_FILE` |
 | `--grinder-pairing-id <id>` | off | the Pairing ID the grinder shows, used when none is saved or the grinder refuses the saved one (the app's setup can take it too); also `GRINDER_PAIRING_ID` |
-| `--update-check <on\|off>` | on | look for a newer release once a day (see [Update check](#run-it)); also `UPDATE_CHECK`; a choice made in the app wins |
+| `--update-check <on\|off>` | on | look for a newer release once a day (see [Network and privacy](#network-and-privacy)); also `UPDATE_CHECK`; a choice made in the app wins |
 | `--lm-*` | off | La Marzocco cloud, see [its README](src/integration/la_marzocco/README.md) |
 | `--hds-*` | off | Half Decent Scale, see [its README](src/integration/half_decent/README.md) |
 
@@ -416,13 +213,6 @@ there turns on the control address the image and the package turn off:
 
 Without Docker you can also type the shot into the console: `30 36` means
 30 s, 36 g. `h` lists the other commands.
-
-For manual entry, use seconds and grams with a decimal point or comma
-(for example, 28.5 or 28,5). Leave weight blank to use the recipe weight.
-If a new shot starts, the app keeps the weight and clears the time. A late
-result or abort for the previous shot leaves the new one running.
-If the server stops answering, the app marks the connection offline after
-a state request times out and keeps trying automatically.
 
 ## Control API
 
@@ -452,10 +242,6 @@ integration that reported a shot (`integration_id`).
 Coming from 0.2.1, whose names were different, the
 [changelog](CHANGELOG.md#changed-breaking) lists what was renamed.
 
-The API has no login: anyone on your network who can open the app can add,
-change or remove integrations, change the settings, including the grinder
-address, and read the log, as they can report shots. Passwords are never
-sent back.
 A web page opened on a phone in your network cannot use the API: it answers
 only to home-network host names and refuses changes requested from other
 sites, and the grinder's routes refuse changes from browsers. Such a page
@@ -463,6 +249,12 @@ can at most read the machine state the grinder polls, which holds nothing
 private.
 
 ## Build and contribute
+
+With Rust installed, `cargo run --release -- --config gbs-anywhere.json` runs
+it from source. On Linux, port 80 needs root or `CAP_NET_BIND_SERVICE` (or
+pick another port with `-p`, for an E65/E80). Unlike the image, it also has
+the console prompt and a second copy of the app and API on `127.0.0.1:8787`,
+for this computer only.
 
 `cargo build --release` builds `target/release/gbs-anywhere`,
 `docker build -t gbs-anywhere .` the image, and

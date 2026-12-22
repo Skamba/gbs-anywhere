@@ -1,0 +1,88 @@
+# Publishes the pages in wiki/ as the repository's wiki when a merge to main
+# changes them. That folder is the source: edit it in a pull request, not on
+# the wiki itself.
+#
+# An edit made on the wiki itself is never overwritten: the job goes on only
+# when the live wiki is exactly what some commit on main has in wiki/, and
+# stops otherwise. Bring the edit into wiki/, then run the workflow by hand
+# with `overwrite`.
+#
+# Actions are pinned to a commit, as in image.yml.
+name: wiki
+
+on:
+  push:
+    branches: [main]
+    paths: ["wiki/**"]
+  workflow_dispatch:
+    inputs:
+      overwrite:
+        description: Replace the wiki even if it was edited outside this repository
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # To push to the wiki, which has no permission of its own.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: main
+          # Every commit, to recognise what the live wiki was made from.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: live
+
+      - name: Publish wiki/
+        env:
+          OVERWRITE: ${{ inputs.overwrite || false }}
+        run: |
+          set -euo pipefail
+          new=$(git -C main rev-parse HEAD:wiki)
+          live=$(git -C live rev-parse 'HEAD^{tree}')
+          if [ "$new" = "$live" ]; then
+            echo "The wiki is already up to date."
+            exit 0
+          fi
+
+          # A tree's id says exactly what is in it, so equal ids are equal pages.
+          known=false
+          for commit in $(git -C main log --format=%H --full-history -- wiki); do
+            if [ "$(git -C main rev-parse --quiet --verify "$commit:wiki")" = "$live" ]; then
+              known=true
+              break
+            fi
+          done
+          if [ "$known" = false ] && [ "$OVERWRITE" != true ]; then
+            echo "::error::The wiki was edited outside this repository. Bring that edit into wiki/, then run this workflow by hand with overwrite."
+            exit 1
+          fi
+
+          find live -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          git -C main archive HEAD:wiki | tar -x -C live
+          cd live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all --force
+          git commit --quiet -m "Publish wiki/ from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          if [ "$(git rev-parse 'HEAD^{tree}')" != "$new" ]; then
+            echo "::error::The pages to publish are not the ones in wiki/."
+            exit 1
+          fi
+          git push
