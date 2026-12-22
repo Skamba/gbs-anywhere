@@ -3,25 +3,21 @@
 Grind-by-Sync for the Mahlkönig **E64/E65/E80** GbS grinders
 (**E64 WS, E65W, E65T, E80W, E80T**) with any espresso machine
 
-Grind-by-Sync (GbS) lets the grinder dial itself in: after each shot it
-compares the extraction time with the recipe's target and adjusts its grind
-setting. Normally that needs a connected espresso machine to report the shot:
-Mahlkönig's own Xenia for the E64 WS, or one of the few supported machines for
-the E65/E80 GbS.
+With Grind-by-Sync (GbS), the grinder sets its grind by itself: after each
+shot it compares the time with the recipe's target and adjusts. Normally that
+needs a connected espresso machine to report the shot: Mahlkönig's own Xenia
+for the E64 WS, or one of the few supported machines for the E65/E80 GbS.
 
-gbs-anywhere takes that machine's place:
-
-1. Grind with a GbS recipe and pull the shot on your own machine.
-2. Time it, weigh the cup, and enter both on your phone, or let an
-   [integration](#integrations) report them.
-3. The grinder adjusts for the next shot, as usual.
+gbs-anywhere takes that machine's place, so you can use your own:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot.webp" width="280" alt="The app on a phone: enter the shot's time and weight, tap Send, and see how the shot was.">
+  <img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/shot-loop.svg" width="420" alt="A loop of four steps: 1. Grind with a GbS recipe. 2. Pull the shot, time it and weigh it. 3. Send both on your phone. 4. The grinder adjusts for the next shot.">
 </p>
 
-It runs on a computer that stays on, such as a Raspberry Pi, NAS or PC. Your
-phone only opens its web page.
+An [integration](#integrations) can report the time and weight for you.
+
+It runs on a computer that stays on, such as a Raspberry Pi, NAS or PC. A
+phone can't run it; it only opens the app's web page.
 
 Tested with the E64 WS and the E65W GbS; the other E65/E80 GbS models offer
 the same Local WiFi pairing.
@@ -32,7 +28,7 @@ the same Local WiFi pairing.
 
 The **[wiki](https://github.com/Skamba/gbs-anywhere/wiki)** has the step-by-step guides, with recordings of the app:
 
-| I want to | page |
+| I want to | Page |
 |---|---|
 | install or update it on a PC, server, NAS or Raspberry Pi | [Installation](https://github.com/Skamba/gbs-anywhere/wiki/Installation) |
 | connect an E64 WS | [E64 WS](https://github.com/Skamba/gbs-anywhere/wiki/E64-WS) |
@@ -47,9 +43,11 @@ the reference for the [options](#options) and the [API](#control-api); the
 
 ## Run it
 
-**On a Raspberry Pi, the easiest way** is
-[gbs-anywhere-pi](https://github.com/Skamba/gbs-anywhere-pi): an SD card
-image with gbs-anywhere already installed.
+**Easiest, with no command line: a Raspberry Pi** with the ready-made SD card
+from [gbs-anywhere-pi](https://github.com/Skamba/gbs-anywhere-pi), also if you
+have no computer that stays on yet:
+[what to buy and do](https://github.com/Skamba/gbs-anywhere/wiki/Installation#raspberry-pi).
+The app is then at `http://gbs-anywhere.local/`.
 
 **With Docker**, on any computer (amd64 or arm64) on the same network as the
 grinder:
@@ -74,25 +72,40 @@ Then open `http://<the computer's IP>/` on your phone, for example
 `http://192.168.1.20/`, and tap **Set up grinder ›** on the Start tab. It
 asks which grinder you have and takes you through its steps.
 
-- Give the computer a fixed IP or a DHCP reservation in your router.
-- An **E64 WS** polls the computer on port 80, so that port must be free and
+- Tell your router to always give the computer the same address (a "DHCP
+  reservation").
+- An **E64 WS** connects to the computer on port 80, so that port must be free and
   allowed in the firewall.
-- An **E65/E80 GbS** is polled by gbs-anywhere (on its port 30001), so give
-  the grinder a fixed IP or reservation too. The app can then run on
+- gbs-anywhere connects to an **E65/E80 GbS** (on its port 30001), so give
+  the grinder a reservation too. The app can then run on
   [another port](https://github.com/Skamba/gbs-anywhere/wiki/Installation#port-80-is-already-in-use).
 
 More on each kind of computer, updating and backups:
 [Installation](https://github.com/Skamba/gbs-anywhere/wiki/Installation).
 
+### Set up the E64 WS
+
+The E64 WS uses 2.4 GHz WiFi only. On the grinder: **Connectivity → Machine To Machine → Enable Xenia**, then
+**Configuration → Edit Host** and enter the computer's IP address. Turn on
+**Enable GbS** in your recipe. Step by step, with help if it doesn't work:
+[E64 WS](https://github.com/Skamba/gbs-anywhere/wiki/E64-WS).
+
+### Set up an E65/E80 GbS
+
+Pair once: **Set up grinder ›** in the app takes you through it, and the
+grinder restarts on the way, which takes about 4 minutes. Turn on
+**Enable GbS** in your recipe. Step by step, with help if it doesn't work:
+[E65 and E80 GbS](https://github.com/Skamba/gbs-anywhere/wiki/E65-and-E80-GbS).
+
 ## Pull a shot
 
-1. Grind with a recipe that has **Enable GbS** on. On an E64 WS, press the
-   grinder's knob when it asks for it, and start the shot right away. On an
-   E65/E80 GbS, the grind itself tells gbs-anywhere that a shot is coming.
-2. Time the shot from pump start (always use the same timer) and weigh the
-   cup.
-3. Enter both in the app and tap **Send**. Without a weight, the recipe's
-   weight is used.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot-e65.webp" width="280" alt="The app during a shot with an E65/E80 GbS: it notices the grind, you enter 24 seconds and 36 grams and tap Send, and it says the shot was 4 seconds too fast, so finer next time.">
+</p>
+
+Grind with a GbS recipe (on an E64 WS, press the knob when it asks for it and
+start the shot right away). Time the shot from pump start, weigh the cup,
+enter both and tap **Send**. Without a weight, the recipe's weight is used.
 
 The grinder doesn't learn from every shot:
 
@@ -114,7 +127,7 @@ the history, the log and the settings.
 
 An *integration* reports the shot's time and weight by itself. It is
 optional: entering the numbers on your phone needs no setup and keeps working
-next to it. Whichever comes first wins.
+next to it. The first report counts.
 
 | integration | reads | setup | reference |
 |---|---|---|---|
@@ -172,7 +185,8 @@ Extra flags go after the image name (Docker), in `GBS_ANYWHERE_ARGS` in
 Environment variables go before the image name with `-e`, or in that same
 file. A flag given again wins over the one before (lists such as
 `--allow-host` add up instead), so `--control 0.0.0.0:8787` there turns on
-the control address the image and the package turn off:
+the control address the image and the package turn off (with Docker, publish
+its port too, e.g. `-p 192.168.1.20:8787:8787`):
 
 | flag | default | what |
 |---|---|---|
