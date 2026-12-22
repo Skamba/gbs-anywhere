@@ -1,6 +1,6 @@
 Since 0.3.0, gbs-anywhere has the Start, Status and History app and
 supports the E65/E80 GbS. This page takes a 0.2.x installation to the
-latest release, 0.4.0; see [Which version](Installation#which-version).
+latest release, 0.5.0; see [Which version](Installation#which-version).
 
 Everything you set up is kept, as long as you keep the same data volume:
 integrations added in the app and the recipes on the grinder. Back up the
@@ -11,9 +11,9 @@ volume first, as described under
 
 1. Note how you started the container, including its environment
    variables. `docker inspect gbs-anywhere` shows them.
-2. Get the new image and start the container again with the same command
-   and the same volume. If your command names a version, such as `:0.2`,
-   use the new one instead, such as `:0.4`, or leave the tag out for the
+2. Get the new image and start the container again with **your own** command
+   and the same volume; the one below is the default. If your command names a version, such as `:0.2`,
+   use the new one instead, such as `:0.5`, or leave the tag out for the
    latest release.
 
    ```sh
@@ -66,7 +66,8 @@ Nothing here is required; your setup keeps working as before.
   [changelog](https://github.com/Skamba/gbs-anywhere/blob/main/CHANGELOG.md)
   under 0.3.0 and 0.4.0, **Changed (breaking)**. The app, the grinder and
   shots typed in on the phone are not affected.
-- **The update check** asks GitHub once a day for the latest release; see
+- **The update check** asks GitHub for the latest release once a day, and when
+  you open the **Status** tab or tap **Check now**; see
   [Turn the update check on or off](App-guide#turn-the-update-check-on-or-off).
   Turn it off under **Status → Settings**, or with `-e UPDATE_CHECK=off`.
 

@@ -40,7 +40,9 @@ change the settings; leave Password empty to keep the saved password.
 **Delete** removes the integration and its saved settings, once you type
 DELETE to confirm.
 
-Or start gbs-anywhere with it, in Docker:
+Or start gbs-anywhere with it, in Docker. If it already runs, first
+[remove the old container](Installation#update-an-installation); your data
+stays:
 
 ```sh
 docker run -d --name gbs-anywhere --restart unless-stopped \
@@ -109,7 +111,8 @@ that is the shot.
 - **New terms come first.** When La Marzocco updates its terms and privacy
   policy, the cloud refuses every request until you confirm them in the
   La Marzocco app, which asks when it opens. The card says so, and
-  gbs-anywhere connects again within 5 minutes of confirming.
+  gbs-anywhere connects again within 5 minutes of confirming, or at once
+  when you tap **Try again now** on the card.
 
 ## If it doesn't work
 
@@ -126,12 +129,12 @@ error. Fix the settings from the card's ⋮ menu → **Edit**. Common errors:
 - **"no coffee machine on this account"**: the machine is not registered to
   this La Marzocco Home account.
 - **"… La Marzocco asks to accept its updated terms and privacy policy"**:
-  open the La Marzocco app and confirm them. gbs-anywhere connects again
-  within 5 minutes.
+  open the La Marzocco app and confirm them. Then tap **Try again now** on
+  the card, or wait: gbs-anywhere connects again within 5 minutes.
 
 When one of the first four errors ends in **"trying again in an hour"**,
 it has been refused for 2 minutes in a row. Saving the right settings with
-**Edit** tries again at once.
+**Edit**, or tapping **Try again now**, tries again at once.
 
 **No shot reported.** If the integration has not reported the shot a minute
 after it should have ended, the app says so and shows the fields to type it

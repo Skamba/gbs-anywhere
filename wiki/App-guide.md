@@ -1,14 +1,10 @@
 The Start, Status and History tabs put everyday controls on your phone.
 Open `http://<computer's IP>/` on the same network as gbs-anywhere, for
-example `http://192.168.1.20/`, and add it to your home screen.
+example `http://192.168.1.20/`.
 
-This guide and its recordings follow the latest release, 0.4.0. They show
-the real app at a phone viewport of **390 × 844 px**, captured at **2×**
-resolution. The animations use lossless WebP, displayed at 390 px wide;
-the PNG stills are also captured at 2×. Captions sit below the app, and a
-green indicator shows each tap. Grinder traffic and shot readings are
-simulated. No real account or device details are used. Each animation loops
-and has a still image link; the written steps contain the same instructions.
+The recordings use a simulated grinder and example numbers. Some show 0.4.0,
+so a few details, such as the History filters, look a little different now.
+On an iPhone, add the app to your home screen from Safari's Share menu.
 
 Set up your grinder first: tap **Set up grinder ›** on the Start tab (see
 [Set up the grinder](#set-up-the-grinder)), or follow the
@@ -25,24 +21,37 @@ hand needs no integration.
 3. Tap **Send**. Step 3 opens and stays open with the shot, the grinder's
    rating and what to expect next. The grinder adjusts for the next shot.
 
-<img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot.webp" width="390" alt="Enter a measured shot time and cup weight, tap Send, and see the result in step 3, which opens by itself.">
+**With an E65/E80 GbS:**
 
-[View a still image](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot.png).
+<img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot-e65.webp" width="340" alt="E65/E80 GbS: grind, the app notices it, pull the shot, enter 24 seconds and 36 grams, tap Send, and see that the shot was 4 seconds too fast, so finer next time.">
 
-The recording shows an E64 WS and uses **28 s / 36 g** as an example.
+[The main steps as a still image](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot-e65.png).
+
+**With an E64 WS:**
+
+<img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot.webp" width="340" alt="E64 WS: grind, press the knob, pull the shot, enter 28 seconds and 36 grams, tap Send, and see that the shot was sent to the grinder.">
+
+[The main steps as a still image](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot.png).
+
 The large app timer is time since the knob press or grind; enter the
 shot time you actually measured. Leaving Weight empty uses the recipe
-weight; a weight you typed stays for the next shot. The grinder ignores
-shots of 10 s or less, and also those over 80 s on an E64 WS, or more than
-15 s off the target time on an E65/E80 GbS.
+weight; a weight you typed stays for the next shot. Use seconds and grams,
+with a decimal point or comma (28.5 or 28,5).
 
 The step that is running, or the one that failed, opens by itself. A
-closed step shows what it came to under its title: the recipe target, the
+closed step shows its result under its title: the recipe target, the
 shot, or the rating with its trend. Step 2
 also shows how much of the shot window is left. With an integration the
 shot is reported by itself. If it has not arrived a minute after the shot
 should have ended (sooner with a short shot window), or the integration is
 not working, the app says so and shows the fields to type it in.
+
+### Which shots count
+
+![E64 WS: shots over 10 s, up to 80 s count, for every recipe. E65/E80 GbS: shots within 15 s of the recipe's Brew Time count, for 28 s that is over 13 s, up to 43 s, but never shots of 10 s or less, or over 65.5 s.](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/shot-limits.svg)
+
+The grinder adjusts only from shots in the green range, and not from an
+aborted shot.
 
 ## Read the result
 
@@ -54,10 +63,25 @@ says the shot went to the grinder.
 
 After the grinder changes its setting, the next shot or two may still
 contain coffee ground at the old setting, as some stays inside the grinder.
-Judge the change after that, not on the very next cup. If the grinder
-adjusts too much or not at all, see the troubleshooting for the
+Judge the change after that, not on the very next cup. If it
+doesn't adjust at all, see the troubleshooting for the
 [E64 WS](E64-WS#if-it-doesnt-work) or the
 [E65/E80 GbS](E65-and-E80-GbS#if-the-grinder-doesnt-adjust-as-expected).
+
+### If the grinder adjusts too much
+
+One shot is too fast, the next one chokes: GbS can change the setting noticeably after a single shot, and the
+change only shows fully once the coffee left inside the grinder is used up,
+often after two or three doses.
+
+- Set the **Disc Distance lower limit** just below your usual setting, so a
+  jump can never go far enough to choke the shot.
+- Try a **GbS Brew Time Tolerance** (for example **Medium**), so the grinder
+  counts shots close to the target as correct.
+- Avoid changing the grind setting by hand while GbS learns. If you do,
+  purge a little coffee afterwards, so the next shot is ground at the new
+  setting.
+- Judge a change after two or three shots, not on the first.
 
 ## Abort a shot
 
@@ -99,9 +123,11 @@ History lists each shot the grinder asked for, grouped by day. Each one
 ended as:
 
 - **Success**: the time and weight were reported. A shot the grinder
-  ignores (see [Send a shot](#send-a-shot)) shows **Ignored**.
-- **Aborted**: by you, replaced by a newer grind, or the grinder address
-  changed.
+  ignores (see [Which shots count](#which-shots-count)) shows **Ignored**.
+- **Aborted**: by you, or because the grinder address changed.
+- **Discarded**: an E65/E80 grind that a newer one replaced before its shot
+  came in, such as a purge before the dose. These are hidden until you turn
+  them on: **+1** after the filters shows their filter.
 - **Error**: for example, no shot within the shot window.
 
 The last 200 shots are kept. With a settings file (the Docker image has
@@ -117,16 +143,18 @@ Status has one card for each part of gbs-anywhere:
   has **Change IP address** (**Enter IP address** while none is set) and,
   while an E65/E80 is paired, **Clear pairing**.
 - **Machine integrations**: each one with its state and last shot. The ⋮
-  menu has **Edit**, and **Delete** for those added in the app.
+  menu has **Reconnect** and **Edit**, and **Delete** for those added in the
+  app. While a card shows an error, it also offers **Try again now**.
 - **Settings**: Time to pull the shot and Update check, like the grinder's
   IP address, are saved on the computer running gbs-anywhere and kept after
   a restart.
-  From then on they win over the matching start setting (flag or
+  From then on they are used instead of the matching start setting (flag or
   environment variable). Appearance and Language are kept on each phone or
   computer.
 - **gbs-anywhere**: the installed version and, with the
   [update check](#turn-the-update-check-on-or-off) on, whether a newer one
-  is out, with a link to what's new.
+  is out, with a link to what's new, and when it last looked. **Check now**
+  looks right away.
 - **Log**: closed until you tap it; see [Open the log](#open-the-log).
 
 ## Change the shot window
@@ -142,14 +170,12 @@ Status has one card for each part of gbs-anywhere:
 
 [View a still image](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/shot-window.png).
 
-The default is 3 minutes; the app offers 0:30 to 60:00, or **No limit**.
-It is the time
-allowed after the knob press (E64 WS) or grind (E65/E80) for the shot to
-be reported. A timeout tells the grinder to skip it. With a settings file,
-changes survive a restart and take precedence over the startup flag.
-
-The window runs until the numbers arrive, so allow for tamping, the shot
-itself and, with an integration, the few seconds it takes to report.
+The default is 3 minutes; the app offers 0:30 to 60:00, or **No limit**. The
+window runs from the knob press (E64 WS) or grind (E65/E80) until the numbers
+arrive, so allow for tamping, the shot itself and, with an integration, a few
+seconds to report. A timeout tells the grinder to skip the shot. With a
+settings file, changes survive a restart and are used instead of the startup
+flag.
 
 ## Change appearance
 
@@ -172,13 +198,12 @@ integration the app has no wording for stay in English.
 
 ## Turn the update check on or off
 
-Under **Status → Settings → Update check**, choose **On** or **Off**. While
-it is on, gbs-anywhere asks GitHub a minute after it starts, and then once
-a day, whether a newer release is out; the gbs-anywhere card under Status
-says so. GitHub sees the request like any other, including your IP
-address; it carries nothing but the gbs-anywhere version. The startup
-flag is `--update-check off` (`-e UPDATE_CHECK=off` in Docker); a choice
-made in the app wins.
+Under **Status → Settings → Update check**, choose **On** or **Off**. While it
+is on, gbs-anywhere asks GitHub for a newer release a minute after it starts,
+once a day, and when you open **Status**, tap **Check now** or turn the check
+on (at most once a minute). GitHub sees your IP address and the gbs-anywhere
+version, nothing else about you. The startup flag is `--update-check off`
+(`-e UPDATE_CHECK=off` in Docker); a choice made in the app is used instead.
 
 ## Set up the grinder
 
@@ -187,18 +212,15 @@ up** on the grinder card under Status). While no grinder is known yet, the
 setup first asks which one you have. It then takes you through the steps
 in the grinder's own menu names, and a reload keeps your answers.
 
-- **E64 WS:** enable Xenia, enter the address the app shows on the grinder,
-  and wait until the grinder polls. See [E64 WS](E64-WS#connect-the-grinder).
-- **E65/E80 GbS:** enter the grinder's address, start pairing on the
-  grinder, compare the Pairing Code and accept, wait while the grinder
-  restarts, and confirm the Pairing ID. See
-  [Pair the grinder](E65-and-E80-GbS#pair-the-grinder).
+Step by step: [E64 WS](E64-WS#connect-the-grinder),
+[E65/E80 GbS](E65-and-E80-GbS#pair-the-grinder).
 
 To change an E65/E80's address later, tap **Change IP address** in the
 grinder card's ⋮ menu under **Status**, enter it and tap **Save**; the
-pairing is kept. The form says where the current address comes from, and **Use start
-setting** goes back to `GRINDER_HOST` when that is set. For an **E64 WS**,
-leave the address empty: the grinder needs gbs-anywhere's address instead.
+pairing is kept. The form says where the current address comes from, and
+**Use start setting** goes back to `GRINDER_HOST` when that is set. Saving
+the field empty stops gbs-anywhere from talking to the grinder, also when
+`GRINDER_HOST` is set. For an **E64 WS**, leave the address empty: the grinder needs gbs-anywhere's address instead.
 
 ## Add an optional integration
 
@@ -211,12 +233,14 @@ Each page has a setup animation. Those recordings stop before **Add** and use
 example details. On your setup, add your own details and wait for the
 integration card to say **Ready**. If an integration is not working, or has
 not reported the shot a minute after it should have ended, the app shows
-the fields to enter it yourself. Whichever report arrives first wins, also
-when several integrations run at once.
+the fields to enter it yourself. The first report counts, also when several
+integrations run at once (up to 16).
 
 To update an integration added in the app, open its card's ⋮ menu →
 **Edit**, change the fields and tap **Save**. Leaving Password empty keeps
-the saved password. **Delete** removes the integration and its saved
+the saved password. **Reconnect** starts the integration over with its
+settings; while the card shows an error, **Try again now** does the same, for
+when you fixed the cause and don't want to wait. **Delete** removes the integration and its saved
 settings. An integration from startup flags shows "From the start
 settings" and has no **Delete**: remove its flags to turn it off. With a
 settings file (the Docker image has one), its **Edit** first offers to
@@ -232,7 +256,7 @@ happens to the flags afterwards.
    activity. **Follow** keeps new lines in view.
 3. Use **Copy the last 60 minutes** (up to 500 lines, as filtered) or
    **Download the complete log** (a text file) when you need a copy. Both
-   replace IP addresses with placeholders. Review the copy for other
+   replace IP addresses, and passwords in addresses, with placeholders. Review the copy for other
    personal details before posting it in a public issue.
 
 <img src="https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/view-log.webp" width="390" alt="Open Log on Status, review recent activity, toggle Warnings only, and restore all lines.">

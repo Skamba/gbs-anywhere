@@ -43,7 +43,9 @@ own setup, tap **Add**, then wait for the card to say **Ready**.
 To change a saved scale address later, use the card's ⋮ menu → **Edit**,
 enter the new address and tap **Save**.
 
-Or start gbs-anywhere with it, in Docker:
+Or start gbs-anywhere with it, in Docker. If it already runs, first
+[remove the old container](Installation#update-an-installation); your data
+stays:
 
 ```sh
 docker run -d --name gbs-anywhere --restart unless-stopped \
@@ -103,7 +105,8 @@ the IP rather than `hds.local`.
 
 **The scale was off at the knob press.** Turn it on: gbs-anywhere looks for
 it every few seconds while the grinder waits, and watches the shot without
-the tare.
+the tare, once the weight has been steady for 3 s. If coffee is already
+flowing by then, nothing is reported: type that shot in the app.
 
 **The time is much shorter than your timer.** That is expected: the scale
 times from the first drops. Lower the recipe's **Brew Time** to match, or

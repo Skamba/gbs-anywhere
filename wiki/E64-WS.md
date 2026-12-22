@@ -1,6 +1,6 @@
-The E64 WS syncs with a Mahlkönig Xenia: it polls the machine over WiFi
-every 2 seconds. gbs-anywhere answers those polls in the Xenia's place, so
-the grinder's menus and messages say "Xenia" when they mean gbs-anywhere.
+The E64 WS syncs with a Mahlkönig Xenia: every 2 seconds it asks the machine
+for news over WiFi. gbs-anywhere answers in the Xenia's place, so the
+grinder's menus and messages say "Xenia" when they mean gbs-anywhere.
 
 Works with every gbs-anywhere release. Install it first: see
 [Installation](Installation).
@@ -25,7 +25,7 @@ when the grinder is connected.
    **Ready**, and **System status** on the Start tab says **Ready to
    grind**; tap it to see **Grinder connected**.
 
-![E64 WS menu path: Settings, Connectivity, Machine To Machine, Enable Xenia, Configuration, then enter the computer address.](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/e64-menu.svg)
+![E64 WS menu path: main menu, Connectivity, Machine To Machine, Enable Xenia, Configuration, Edit Host, then enter the computer's IP address.](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/e64-menu.svg)
 
 *Menu guide; these are the grinder's menu names, not a recording of its
 display.*
@@ -56,8 +56,8 @@ If your grinder offers them, two more settings are worth a look:
 - **GbS Brew Time Tolerance**: how close to the target time a shot must be
   for the grinder to count it as correct.
 - **Disc Distance lower limit**: the finest setting the grinder may choose.
-  A limit just below your usual setting keeps one odd shot from making the
-  next one choke. Change it when you change beans.
+  A limit just below your usual setting stops one unusual shot from making
+  the next grind far too fine. Change it when you change beans.
 
 ## Pull a shot
 
@@ -79,8 +79,8 @@ If your grinder offers them, two more settings are worth a look:
 [View a still image](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/enter-shot.png).
 
 The recording uses a simulated E64 WS and example readings of **28 s**
-and **36 g**. Enter what you measured. The app timer measures time since
-the knob press; it does not replace the pump-start time you enter.
+and **36 g**. Enter what you measured: here the shot took 28 s, while the app's timer was
+already at 0:32. That timer counts from the knob press, not from pump start.
 
 For [aborting a shot](App-guide#abort-a-shot),
 [history](App-guide#review-shot-history) and
@@ -88,8 +88,9 @@ For [aborting a shot](App-guide#abort-a-shot),
 
 Things to know:
 
-- **Shots of 10 s or less, or over 80 s, are ignored** by the grinder. The
-  app warns you before sending one. After a shot of 10 s or less the grinder
+- **Shots of 10 s or less, or over 80 s, are ignored** by the grinder
+  ([picture](App-guide#which-shots-count)). The app warns you before sending
+  one. After a shot of 10 s or less the grinder
   asks you to grind finer by hand.
 - **Leaving the weight empty** sends the recipe's target weight.
 - **Abort shot** in the app tells the grinder to skip the shot. It keeps its
@@ -98,8 +99,6 @@ Things to know:
   the knob press: 3 minutes unless changed under **Status → Settings → Time
   to pull the shot** (or with `--shot-window-s`). After that the shot ends
   as a timeout and the grinder keeps its setting.
-- The **History** tab keeps the last 200 shots, with time, weight, target and
-  how each one ended.
 
 ## If it doesn't work
 
@@ -109,7 +108,7 @@ gbs-anywhere yet, or stopped. Check that:
 - the grinder is on and connected to your WiFi (2.4 GHz);
 - **Enable Xenia** is on and **Configuration → Edit Host** holds the computer's current
   IP address. If the computer got a new address, enter it again, and give
-  it a DHCP reservation so it keeps it;
+  it a fixed address in your router (DHCP reservation);
 - nothing else on the computer uses port 80, and the firewall allows it.
   `docker logs gbs-anywhere` shows whether gbs-anywhere started.
 
@@ -121,7 +120,7 @@ then grind again.
 look for the blue chain icon and turn on **Enable GbS**.
 
 **The grinder did not change its setting.** Look at step 3 in the app or at
-the History tab: a shot under 10 s or over 80 s, an aborted shot and a
+the History tab: a shot of 10 s or less, or over 80 s, an aborted shot and a
 timeout leave the setting as it was. Also check that the recipe uses GbS
 (**Enable GbS**). A shot close to the target may count as correct (**GbS
 Brew Time Tolerance**), so the grinder changes little or nothing.
@@ -131,19 +130,8 @@ the grinder was told to skip the shot. Raise **Time to pull the shot** under
 Status → Settings. With an integration, the window also has to cover the
 few seconds it needs to report.
 
-**The grinder adjusts too much: one shot is too fast, the next one
-chokes.** GbS can change the setting noticeably after a single shot, and the
-change only shows fully once the coffee left inside the grinder is used up,
-often after two or three doses.
-
-- Set the **Disc Distance lower limit** just below your usual setting, so a
-  jump can never go far enough to choke the shot.
-- Try a **GbS Brew Time Tolerance** (for example **Medium**), so the grinder
-  counts shots close to the target as correct.
-- Avoid changing the grind setting by hand while GbS learns. If you do,
-  purge a little coffee afterwards, so the next shot is ground at the new
-  setting.
-- Judge a change after one or two shots, not on the first.
+**The grinder adjusts too much.** See
+[If the grinder adjusts too much](App-guide#if-the-grinder-adjusts-too-much).
 
 **You want to see what the grinder sends.** Start gbs-anywhere with
 `--log <file>` to append every grinder request and reply to a file. Leave

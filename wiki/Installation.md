@@ -1,8 +1,12 @@
-Run gbs-anywhere on a device that stays on whenever you make coffee. Your
-phone opens its web page; it does not need an app installed. After installing,
+Run gbs-anywhere on a computer that stays on whenever you make coffee. A
+phone can't run it; it only opens the app's web page. After installing,
 connect your [E64 WS](E64-WS) or [E65/E80 GbS](E65-and-E80-GbS).
 
 ## Choose where to run it
+
+**Not sure, or never used Docker?** Take a
+[Raspberry Pi with the ready-made SD card image](#raspberry-pi). It needs no
+commands, screen or keyboard.
 
 | Your device | Typical setup |
 |---|---|
@@ -18,19 +22,21 @@ The published image supports **Linux amd64 and arm64**. Docker Desktop runs
 the Linux image on Windows and macOS. A NAS must support one of those two
 architectures; the image does not support 32-bit ARM.
 
-No computer that stays on? For an E65/E80 GbS, a separate experimental
-firmware does the same job on an
+No computer that stays on? Get a Pi, as above. If you like to tinker, there
+is also experimental firmware for an E65/E80 GbS on an
 [ESP32-S3 board](E65-and-E80-GbS#on-an-esp32-s3-instead-of-a-computer).
 
 ## Before you start
 
-![Your phone sends shot time and weight to gbs-anywhere. The E64 WS polls the app on port 80; gbs-anywhere polls an E65/E80 GbS on port 30001.](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/how-it-connects.svg)
+![Your phone opens gbs-anywhere on port 80. An E64 WS connects to gbs-anywhere on port 80. gbs-anywhere connects to an E65/E80 GbS on port 30001.](https://raw.githubusercontent.com/wiki/Skamba/gbs-anywhere/images/how-it-connects.svg)
 
 - Put the host (the PC, server, NAS or Pi), grinder and phone on the same
   home network. A guest WiFi network may prevent them reaching one another.
-- Give the host a DHCP reservation in your router, for example
-  `192.168.1.20`. An E65/E80 grinder should keep its own address too.
-  When an address changes, the link breaks until you enter the new one.
+  With VLANs, allow the connections in the picture.
+- Tell your router to always give the host the same address, for example
+  `192.168.1.20`. Routers call this "DHCP reservation", "address
+  reservation" or "fixed IP". Do the same for an E65/E80 grinder. When an
+  address changes, the link breaks until you enter the new one.
 - **For an E64 WS, host port 80 must be free.** The grinder connects to that
   port. Allow access to it from your home network in the host's firewall.
 - For an E65/E80 GbS, the app can use another host port if needed; see
@@ -39,24 +45,24 @@ firmware does the same job on an
   integrations, shot history and E65/E80 pairing across container restarts
   and replacements.
 
-Use the host's **home-network address** on your phone and grinder. Do not
-use a Docker container's internal address or `localhost` on your phone.
-The app is intended for your trusted home network and has no login; you do
-not need to forward a port on your router.
+Use the host's **home-network address** on your phone and grinder, not
+`localhost` or a container's address. The app has no login: don't forward a
+router port to it. To open it by another name, see
+[Tailscale or a reverse proxy](#tailscale-or-a-reverse-proxy).
 
 ## Which version
 
-This wiki follows the latest release, **0.4.0**. Choose an image before
+This wiki follows the latest release, **0.5.0**. Choose an image before
 you start:
 
 | Image tag | What it contains |
 |---|---|
-| `latest` (or no tag) | The newest release, currently **0.4.0**: the E64 WS and the E65/E80 GbS, and the app shown in this wiki. |
-| A release number, such as `0.4.0` or `0.4` | Keeps a specific release (or its newest patch) until you choose another version. |
+| `latest` (or no tag) | The newest release, currently **0.5.0**: the E64 WS and the E65/E80 GbS. |
+| A release number, such as `0.5.0` or `0.5` | Keeps a specific release (or its newest patch) until you choose another version. |
 | `nightly` | Built from `main` each night when it changes. May differ from this wiki. |
 
 **The examples below use the image without a tag**, which is `latest`. To
-pin a version, add it, as in `ghcr.io/skamba/gbs-anywhere:0.4`.
+pin a version, add it, as in `ghcr.io/skamba/gbs-anywhere:0.5`.
 See the [changelog](https://github.com/Skamba/gbs-anywhere/blob/main/CHANGELOG.md)
 for changes between versions. The app shows its version under **Status**
 and, while the [update check](App-guide#turn-the-update-check-on-or-off) is
@@ -64,10 +70,17 @@ on, says when a newer release is out.
 
 Already running 0.2.1 or earlier? See
 [Upgrading from 0.2.x](Upgrading-from-0.2.x) for what changes and how to go
-back. From 0.3.x, update as below: your setup and pairing are kept. Only
-scripts that read the E65/E80 pairing state from the API, and the
-`--finishing-hold-s` and `--shot-window-s` flags, changed; see the
-changelog under 0.4.0.
+back. From 0.3.x or 0.4.0, update as below: your setup, pairing and history
+are kept. Updating is recommended, as 0.5.0 also has security updates. Good
+to know:
+
+- For scripts: since 0.5.0, the history in the API gives an E65/E80 grind that a newer one
+  replaced as `discarded` instead of `aborted`.
+- If you go back to an older release, it leaves **Discarded** shots out of the
+  history and saves it without them.
+- From 0.3.x, the E65/E80 pairing state in the API and the
+  `--finishing-hold-s` and `--shot-window-s` flags changed too; see the
+  changelog under 0.4.0.
 
 ## Desktop PC
 
@@ -194,23 +207,34 @@ for the application wizard; names may differ on other versions.
 Example: a Pi left on near your coffee setup. Use a suitable power supply
 and storage for the Pi.
 
-**The easiest way** is [gbs-anywhere-pi](https://github.com/Skamba/gbs-anywhere-pi):
-an SD card image with gbs-anywhere already installed. Write it to a card
-with Raspberry Pi Imager, start the Pi, and open the app on your phone,
-with no screen, keyboard or command line needed. Its README lists the Pi
-models it supports and takes you through the steps.
+### The ready-made SD card (easiest)
 
-To set up the Pi yourself, use **Raspberry Pi OS Lite (64-bit)** on a Pi 4
-or Pi 5, with Docker as below or the
-[Debian package](#without-docker) instead:
+[gbs-anywhere-pi](https://github.com/Skamba/gbs-anywhere-pi) is an SD card
+image with gbs-anywhere already installed. You need a Raspberry Pi (3, 4, 5,
+400, 500 or Zero 2 W), its power supply, a microSD card of 8 GB or more, and
+a computer to write the card once.
+
+1. Write the card with Raspberry Pi Imager, as described under
+   [Flash the card](https://github.com/Skamba/gbs-anywhere-pi#flash-the-card).
+   Enter your WiFi there, and `gbs-anywhere` as the hostname.
+2. Put the card in the Pi, plug in the power and give it a few minutes.
+3. On your phone, open **http://gbs-anywhere.local/**. If that doesn't open,
+   look for `gbs-anywhere` in your router's list of devices and open its
+   address, such as `http://192.168.1.20/`.
+4. [Connect your grinder](#connect-your-grinder).
+
+### Set up the Pi yourself
+
+Use **Raspberry Pi OS Lite (64-bit)**, with Docker as below (on a Pi 4 or
+Pi 5) or the [Debian package](#without-docker) instead:
 
 1. Use [Raspberry Pi Imager](https://www.raspberrypi.com/software/) to
    install the **64-bit** OS. Configure your network and, if you want to
    manage it from another computer, SSH. Raspberry Pi's
    [getting-started guide](https://www.raspberrypi.com/documentation/computers/getting-started.html)
    covers the first boot.
-2. Connect the Pi to the same network as the grinder and give it a DHCP
-   reservation, for example `192.168.1.20`.
+2. Connect the Pi to the same network as the grinder and give it a fixed
+   address in your router, for example `192.168.1.20`.
 3. Install Docker Engine and the Compose plugin using Docker's
    [Debian instructions](https://docs.docker.com/engine/install/debian/).
    Docker directs **64-bit Raspberry Pi OS** users to that guide. This
@@ -230,11 +254,6 @@ or Pi 5, with Docker as below or the
 5. Open `http://192.168.1.20/` on your phone, using the Pi's address, then
    [connect your grinder](#connect-your-grinder).
 
-You do not need to compile Rust or build the image on the Pi. The image is
-already built for arm64. See Docker's
-[Pi platform guidance](https://docs.docker.com/engine/install/raspberry-pi-os/)
-for the distinction between 32-bit and 64-bit installations.
-
 ## Without Docker
 
 On a Raspberry Pi with 64-bit Raspberry Pi OS (Pi 3, 4, 5, Zero 2 W),
@@ -248,7 +267,7 @@ package instead of Docker:
    architecture of the file):
 
    ```sh
-   sudo apt install ./gbs-anywhere_0.4.0-1_arm64.deb
+   sudo apt install ./gbs-anywhere_0.5.0-1_arm64.deb
    ```
 
 3. Open `http://192.168.1.20/` on your phone, using the computer's address,
@@ -285,6 +304,16 @@ are optional: [La Marzocco cloud](La-Marzocco-cloud) and
 
 ## Update an installation
 
+**Back up your data first**, while the container still exists. This copies it
+to a folder where you run it:
+
+```sh
+docker cp gbs-anywhere:/data ./gbs-anywhere-backup
+```
+
+Where Docker needs `sudo`, use it here too. The backup includes passwords as
+well as settings and history, so keep it private.
+
 For a Compose installation, run these in the directory with `compose.yaml`
 (omit `sudo` when it is not needed):
 
@@ -293,9 +322,9 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-For a desktop installation made with `docker run`, use the following
-commands, then run the **same desktop command** again with the image tag
-you want:
+For an installation made with `docker run`, use these commands, then run
+**your own `docker run` command** again (the default one is under
+[Desktop PC](#desktop-pc)):
 
 ```sh
 docker pull ghcr.io/skamba/gbs-anywhere
@@ -303,13 +332,33 @@ docker stop gbs-anywhere
 docker rm gbs-anywhere
 ```
 
-Removing that container keeps the named data volume. Keep mounting it at
-`/data` in the replacement container. On a NAS, use the container package's
+Your data stays in the volume, as long as the command mounts it at `/data`
+again. The app shows the new version under **Status**. On a NAS, use the container package's
 image-update and recreate controls with the existing project and volume.
 
-Back up the data volume before an update. It includes passwords as well as
-settings and history, so keep the backup private. Do not delete the volume
-or use `docker compose down -v` when you want to retain your setup.
+Do not delete the volume or use `docker compose down -v` when you want to
+keep your setup.
+
+## Tailscale or a reverse proxy
+
+The app opens by the host's IP address and by home-network names such as
+`gbs-anywhere.local`. Any other name must be allowed in full, for example
+`gbs.tail1234.ts.net`:
+
+- Compose: under the service, add
+
+  ```yaml
+      environment:
+        ALLOW_HOST: gbs.tail1234.ts.net
+  ```
+
+- `docker run`: [replace the container](#update-an-installation), with
+  `-e ALLOW_HOST=gbs.tail1234.ts.net` before the image name in your command.
+- Debian package: `ALLOW_HOST=gbs.tail1234.ts.net` in
+  `/etc/default/gbs-anywhere`.
+
+A reverse proxy must pass the `Host` header through. The app has no login, so
+don't open it to the internet.
 
 ## If it doesn't work
 
