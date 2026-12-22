@@ -11,7 +11,8 @@
 //! apps to match on. That holds for every route below, also for a body or
 //! query it can't read (`request_invalid`) and for a request refused as one a
 //! web page made (`request_host_refused`, `request_from_other_site`). Only a
-//! path or method not in the table gets a bare 404 or 405.
+//! path or method not in the table gets a bare 404 or 405; on the grinder's
+//! ports such a path is taken as the grinder's instead and gets `{}`.
 //!
 //! | method | path | what |
 //! |---|---|---|
@@ -128,7 +129,7 @@
 //! * `shot_started`.
 //! * `shot_reported`: `result` (`time_ms`, `weight_g`); `in_grinder_range`: whether the grinder adjusts from its time, by the window of the grinder's request (see `grinder.shot_range`), or `null` when that is not known; `integration_id`: the `id` of the integration that reported it, `null` when it was typed in the app or sent through this API.
 //! * `shot_aborted`: why, as `cause`, a fixed code to match on (`shot_aborted_by_user`, `shot_timed_out`, `grinder_shot_dropped`, … see `AbortCause`), and in English words as `reason`.
-//! * `shot_finished`.
+//! * `shot_finished`: `missed_by_grinder`: `true` when an E64 WS did not fetch the result in time (it was off or its WiFi was away), so it does not adjust from it; for an E65/E80, see `grinder_result_expired` in `/api/state`.
 //! * `shot_reported` and `shot_aborted` say how long the brew ran until then as `running_ms`.
 //!
 //! ## POST /api/grinder/pairing
@@ -266,14 +267,28 @@ pub fn state_json(x: &Server) -> Value {
     })
 }
 
-async fn app_page() -> impl IntoResponse {
-    (
-        [
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
-        ],
-        axum::response::Html(page::page()),
-    )
+/// The app's page. A browser keeps it but asks each time whether it is still
+/// the same (`no-cache`), so opening the app sends it only once per version.
+async fn app_page(headers: HeaderMap) -> Response {
+    let same = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        // A proxy that compresses the page makes the tag a weak one.
+        .is_some_and(|tags| {
+            tags.split(',')
+                .any(|tag| tag.trim().trim_start_matches("W/") == page::etag())
+        });
+    let headers = [
+        (header::ETAG, page::etag()),
+        (header::CACHE_CONTROL, "no-cache"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ];
+    if same {
+        (StatusCode::NOT_MODIFIED, headers).into_response()
+    } else {
+        (headers, axum::response::Html(page::page())).into_response()
+    }
 }
 
 /// Browsers ask for these by themselves; not answered here, they would reach

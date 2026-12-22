@@ -298,11 +298,17 @@ async fn fake_grinder(fake: Fake) -> (String, Shared) {
 /// Serves a fake grinder on `listener`.
 fn serve_fake(listener: TcpListener, fake: Fake) -> Shared {
     let fake = Arc::new(Mutex::new(fake));
+    serve_shared(listener, fake.clone());
+    fake
+}
+
+/// As [`serve_fake`], until the task is aborted: then the port is closed, as
+/// while the grinder is off.
+fn serve_shared(listener: TcpListener, fake: Shared) -> tokio::task::JoinHandle<()> {
     let app = axum::Router::new()
         .fallback(axum::routing::post(handle))
-        .with_state(fake.clone());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    fake
+        .with_state(fake);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })
 }
 
 /// The link's settings for the grinder at `base`, with the short timings of
@@ -385,7 +391,6 @@ impl Setup {
         self.config(|cfg| {
             cfg.min_backoff = POLL_IN_TESTS;
             cfg.max_backoff = POLL_IN_TESTS;
-            cfg.unpaired_backoff = POLL_IN_TESTS;
         })
     }
 

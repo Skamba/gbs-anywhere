@@ -6,6 +6,49 @@ a minor release may change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- When the E64 WS was off or out of WiFi and never fetched a shot, the app
+  says so in step 3 instead of "sent to the grinder". In the API,
+  `shot_finished` has `missed_by_grinder`.
+
+### Changed
+
+- Opening the app again no longer downloads the whole page: the browser keeps
+  it until gbs-anywhere is updated.
+
+### Fixed
+
+- E65/E80 GbS: a shot that never left for the grinder, because it was off or
+  out of WiFi, is no longer reported as sent when the grinder has forgotten it
+  by the time it is back.
+- E65/E80 GbS: a grinder that was off or out of WiFi is found again within
+  about 10 seconds instead of up to a minute, so the first grind of the day is
+  not missed and a one-minute WiFi drop does not lose the shot.
+- E65/E80 GbS: after a purge, the app is ready for the real dose within a few
+  seconds. It showed "Ready to grind" for six seconds more, while the grinder
+  was already waiting for the shot.
+- The app open in six or more browser tabs no longer shows "Offline" in all
+  of them: a tab in the background keeps no connection open.
+- Half Decent Scale: a light cup (under 10 g, such as a paper cup) put on the
+  scale after the knob press no longer counts as the first drops, which gave a
+  shot far too long and too heavy.
+- Half Decent Scale: a few seconds of missing readings (weak WiFi) during a
+  shot no longer lose the shot or part of it.
+- E64 WS: a shot is no longer lost when the grinder's WiFi was away for over a
+  minute of the shot and comes back within a minute after it.
+- The **History** tab, the log and **Check now** no longer stop working until
+  a reload when a request hangs, as after the phone lost its WiFi.
+- An environment variable that is set but empty (`LM_USERNAME=` in a compose
+  file) counts as not set, for every option. Most stopped the start.
+- Connections left behind by phones that went away or a grinder that was
+  switched off are closed after a few hours, instead of adding up until the
+  next restart.
+- A `history.json` that cannot be opened no longer stops the start; the
+  history is then kept in memory.
+- Console: a mistyped weight is refused instead of replaced by the recipe
+  weight.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

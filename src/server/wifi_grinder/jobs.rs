@@ -14,7 +14,7 @@ use tokio::sync::broadcast::{
 };
 use tokio::time::MissedTickBehavior;
 
-use super::reply::{Reply, failure, refused};
+use super::reply::{Reply, failure, never_sent, refused};
 use super::{
     ANSWER_LIMIT, CANCEL_LIMIT, HANDLED_CAP, Problem, ProblemCause, ResultProblem, WifiGrinder,
     WifiState,
@@ -486,7 +486,10 @@ impl WifiGrinder {
                 self.report_problem(server, cause, &why);
             }
             other => {
-                answer.done_unanswered = true;
+                // One that never left was not taken either.
+                if !other.as_ref().is_err_and(never_sent) {
+                    answer.done_unanswered = true;
+                }
                 self.retry_later(server, answer, other);
             }
         }

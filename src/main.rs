@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use gbs_anywhere::integration;
 use gbs_anywhere::protocol::machine::EventRecord;
 use gbs_anywhere::protocol::{
@@ -159,9 +159,26 @@ struct Args {
     integrations: integration::CliArgs,
 }
 
+/// Takes an environment variable that is set but empty (`GRINDER_HOST=` in a
+/// compose or env file) as not set, for every flag that has one.
+fn ignore_empty_env(command: clap::Command) -> clap::Command {
+    command.mut_args(|arg| {
+        let empty = arg
+            .get_env()
+            .and_then(std::env::var_os)
+            .is_some_and(|v| v.to_str().is_some_and(|v| v.trim().is_empty()));
+        if empty {
+            arg.env(clap::builder::Resettable::Reset)
+        } else {
+            arg
+        }
+    })
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let args = Args::parse();
+    let args = Args::from_arg_matches(&ignore_empty_env(Args::command()).get_matches())
+        .unwrap_or_else(|e| e.exit());
     init_tracing();
     // First, so a `docker stop` during startup is not dropped.
     let shutdown = server::shutdown_signal();
@@ -218,7 +235,7 @@ async fn main() -> anyhow::Result<()> {
             .as_deref()
             .map(|c| c.with_file_name("history.json"))
             .as_deref(),
-    )?;
+    );
     let startup = Startup {
         shot_window_s: args.shot_window_s,
         grinder_host: args.grinder.clone(),
@@ -345,7 +362,15 @@ fn describe(rec: &EventRecord) -> String {
         ),
         MachineEvent::ShotAborted { reason, .. } => format!("[{}] shot aborted: {reason}", rec.seq),
 
-        MachineEvent::ShotFinished => format!("[{}] machine back to ON", rec.seq),
+        MachineEvent::ShotFinished { missed_by_grinder } => format!(
+            "[{}] machine back to ON{}",
+            rec.seq,
+            if *missed_by_grinder {
+                "  (the grinder did not fetch the shot: it was off or its WiFi was away)"
+            } else {
+                ""
+            }
+        ),
     }
 }
 
@@ -390,10 +415,17 @@ fn handle_line(x: &Server, line: &str) -> String {
             let Some(time) = ShotResult::time_from_secs(s) else {
                 return "time must be between 0 and 600 seconds".into();
             };
-            let grams = words
-                .next()
-                .and_then(|g| g.replace(',', ".").parse::<f64>().ok())
-                .unwrap_or(0.0);
+            // Without a weight, the recipe's is used.
+            let grams = match words.next().map(|g| g.replace(',', ".").parse()) {
+                None => 0.0,
+                Some(Ok(g)) if (0.0..=ShotResult::MAX_WEIGHT_G).contains(&g) => g,
+                Some(_) => {
+                    return format!(
+                        "weight must be a number of grams up to {}",
+                        ShotResult::MAX_WEIGHT_G
+                    );
+                }
+            };
             let shot = ShotResult::new(time, grams);
             result_msg(x.with(|m, now| m.report_shot(now, shot)))
         }
@@ -488,8 +520,29 @@ mod tests {
 
     #[test]
     fn cli_is_well_formed() {
-        use clap::CommandFactory;
         Args::command().debug_assert();
+    }
+
+    #[test]
+    fn an_empty_variable_counts_as_not_set() {
+        // Cargo sets both for tests: one with a value, one empty.
+        let command = || {
+            clap::Command::new("test")
+                .arg(clap::Arg::new("name").long("name").env("CARGO_PKG_NAME"))
+                .arg(
+                    clap::Arg::new("empty")
+                        .long("empty")
+                        .env("CARGO_PKG_HOMEPAGE")
+                        .default_value("the default"),
+                )
+        };
+        let value = |command: clap::Command, id: &str| {
+            let matches = command.try_get_matches_from(["test"]).unwrap();
+            matches.get_one::<String>(id).cloned().unwrap()
+        };
+        assert_eq!(value(command(), "empty"), "", "or this test shows nothing");
+        assert_eq!(value(ignore_empty_env(command()), "empty"), "the default");
+        assert_eq!(value(ignore_empty_env(command()), "name"), "gbs-anywhere");
     }
 
     #[test]

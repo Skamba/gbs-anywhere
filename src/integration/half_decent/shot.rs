@@ -8,8 +8,8 @@
 //!
 //! 1. **Settling**: wait for half a second of steady weight; that is the
 //!    baseline (the cup, or the empty scale).
-//! 2. **Ready**: a jump of more than 10 g within 0.3 s is a cup placed or
-//!    lifted: settle again. The first drops are 1 g over the baseline, held
+//! 2. **Ready**: a jump of more than 2.5 g within 0.3 s, faster than coffee
+//!    starts to flow, is a cup placed or lifted: settle again. The first drops are 1 g over the baseline, held
 //!    for a second; the shot starts at the last reading still at the
 //!    baseline.
 //! 3. **Flowing**: the flow has stopped once the weight rose less than
@@ -17,7 +17,11 @@
 //!    when the grinder sent one ([`Detector::expecting`]), so a pause after
 //!    pre-infusion is not taken for the end. It ended in the middle of the
 //!    last second in which the weight still rose 0.6 g. A drop of more than
-//!    10 g is the cup being lifted: the shot ends there.
+//!    10 g is the cup being lifted: the shot ends there. A jump up of more
+//!    than 10 g is a cup arriving after all: settle again.
+//!
+//! When readings went missing (weak WiFi), a jump up over the gap may be as
+//! much more as coffee can flow in that time.
 //!
 //! A stop under 5 s or 5 g is a pause, not the end: keep watching from the
 //! same start. Weight that goes back to the baseline was a hand, not coffee.
@@ -78,9 +82,14 @@ const REBASE_MS: u64 = 3000;
 const REBASE_SPREAD_G: f64 = 0.15;
 /// ... within this much of the median.
 const SETTLE_SPREAD_G: f64 = 0.3;
-/// A change this big this fast is a cup placed or lifted, not coffee.
+/// A change this big this fast is a cup placed or lifted, not coffee: before
+/// the first drops ...
 const STEP_MS: u64 = 300;
+const READY_STEP_G: f64 = 2.5;
+/// ... and during the shot, when it may flow fast and splash.
 const STEP_G: f64 = 10.0;
+/// The most coffee flows, for the time readings were missing.
+const MAX_FLOW_G_PER_S: f64 = 8.0;
 /// Below the baseline by this much: something was taken off; settle again.
 const BELOW_BASELINE_G: f64 = 1.0;
 /// Still "at the baseline" up to this much above it.
@@ -233,9 +242,18 @@ impl Detector {
     }
 
     fn step(&mut self, s: Reading) -> Progress {
-        let change = self
-            .grams_at(s.ms.saturating_sub(STEP_MS))
-            .map(|old| s.grams - old);
+        // The change over STEP_MS, less what can have flowed when the older
+        // reading is from longer ago.
+        let change = self.reading_at(s.ms.saturating_sub(STEP_MS)).map(|old| {
+            let gap_ms = (s.ms - old.ms).saturating_sub(STEP_MS);
+            let change = s.grams - old.grams;
+            let flowed = MAX_FLOW_G_PER_S * gap_ms as f64 / 1000.0;
+            if change > 0.0 {
+                (change - flowed).max(0.0)
+            } else {
+                change
+            }
+        });
         match self.state {
             State::Settling | State::Done => match self.settled(s.ms) {
                 Some(baseline) => {
@@ -253,7 +271,8 @@ impl Detector {
                 mut at_baseline_ms,
                 mut above_since,
             } => {
-                if change.is_some_and(|d| d.abs() > STEP_G) || s.grams < baseline - BELOW_BASELINE_G
+                if change.is_some_and(|d| d.abs() > READY_STEP_G)
+                    || s.grams < baseline - BELOW_BASELINE_G
                 {
                     self.state = State::Settling;
                     return Progress::Settling;
@@ -381,13 +400,14 @@ impl Detector {
             .then_some(median)
     }
 
-    /// The weight at `ms`: the last filtered reading at or before it.
+    /// The weight at `ms` (see [`Detector::reading_at`]).
     fn grams_at(&self, ms: u64) -> Option<f64> {
-        self.history
-            .iter()
-            .rev()
-            .find(|r| r.ms <= ms)
-            .map(|r| r.grams)
+        self.reading_at(ms).map(|r| r.grams)
+    }
+
+    /// The last filtered reading at or before `ms`.
+    fn reading_at(&self, ms: u64) -> Option<Reading> {
+        self.history.iter().rev().find(|r| r.ms <= ms).copied()
     }
 
     /// Drops history nobody will look at again.
@@ -548,6 +568,40 @@ mod tests {
     }
 
     #[test]
+    fn a_light_cup_is_not_coffee() {
+        // Placed at 3 s on the tared scale, 17 s before the first drops.
+        for cup in [3.0, 5.0, 8.0, 9.5, 12.0] {
+            let rs = readings(0, 52.0, |t| {
+                let on = ((t - 3.0) / 0.3).clamp(0.0, 1.0);
+                cup * on + espresso(t - 18.0, 18.0, 2.0)
+            });
+            let mut d = Detector::after_tare();
+            let shot = rs.iter().find_map(|&r| match d.push(r) {
+                Progress::Done(s) => Some(s),
+                _ => None,
+            });
+            assert_shot(shot, 18.0, 36.3);
+        }
+    }
+
+    #[test]
+    fn missing_readings_do_not_lose_the_shot() {
+        // 18 s at 2.5 g/s from 2 s, with up to 5 s of it missing.
+        for (from, secs) in [(5.0, 2.0), (6.0, 3.5), (8.0, 4.0), (10.0, 4.9)] {
+            let mut rs = readings(0, 32.0, |t| espresso(t, 18.0, 2.5));
+            rs.retain(|r| !(from..from + secs).contains(&(r.ms as f64 / 1000.0)));
+            assert_shot(run(&rs), 18.0, 45.3);
+        }
+        // A cup that arrives while readings are missing is still a cup.
+        let mut rs = readings(0, 40.0, |t| {
+            let cup = if t < 5.0 { 0.0 } else { 150.0 };
+            cup + espresso(t - 8.0, 18.0, 2.0)
+        });
+        rs.retain(|r| !(3_000..6_500).contains(&r.ms));
+        assert_shot(run(&rs), 18.0, 36.3);
+    }
+
+    #[test]
     fn lifting_the_cup_ends_the_shot() {
         // Lifted 2 s after the flow stopped: back to 0 within 0.2 s.
         let lifted = |t: f64| {
@@ -673,8 +727,9 @@ mod tests {
             _ => None,
         });
         assert_shot(shot, 18.0, 36.3);
-        // Without the pause, the same jump would look like first drops.
-        let early = readings(0, 3.5, g);
+        // Without the pause, the same jump from -1.5 g would look like first
+        // drops.
+        let early = readings(0, 3.5, |t| if t < 0.9 { -1.5 } else { 0.0 });
         let mut d = Detector::new();
         assert!(
             early

@@ -207,13 +207,19 @@ impl History {
 
     /// Keeps the history in `path` from now on, starting with what it holds.
     /// A file that cannot be read as a history is set aside (`.bad`) and a
-    /// new one is started; if it cannot be set aside or written, the history
-    /// is kept in memory only.
-    fn use_file(&self, path: &Path) -> anyhow::Result<()> {
+    /// new one is started; if it cannot be opened, set aside or written, the
+    /// history is kept in memory only.
+    fn use_file(&self, path: &Path) {
         make_private(path);
-        let loaded = match read_file(path)? {
-            Ok(shots) => shots,
-            Err(why) => {
+        let loaded = match read_file(path) {
+            Err(e) => {
+                tracing::warn!(
+                    "shot history: {e:#}; the history is kept in memory until the next start"
+                );
+                return;
+            }
+            Ok(Ok(shots)) => shots,
+            Ok(Err(why)) => {
                 let mut bad = path.as_os_str().to_owned();
                 bad.push(".bad");
                 let bad = PathBuf::from(bad);
@@ -223,7 +229,7 @@ impl History {
                          the history is kept in memory until the next start",
                         path.display()
                     );
-                    return Ok(());
+                    return;
                 }
                 tracing::warn!(
                     "{}: not a shot history ({why}), starting a new one; the old file is \
@@ -251,7 +257,6 @@ impl History {
             ),
         }
         *self.lock() = loaded;
-        Ok(())
     }
 
     /// Adds a shot at the top and saves the file. Only the recording task
@@ -444,7 +449,7 @@ impl Recorder {
                 let open = self.open.take()?;
                 Some(shot(&open, at, wall, End::Aborted(*cause)))
             }
-            MachineEvent::GrinderShotRequested { .. } | MachineEvent::ShotFinished => None,
+            MachineEvent::GrinderShotRequested { .. } | MachineEvent::ShotFinished { .. } => None,
         }
     }
 }
@@ -504,14 +509,13 @@ impl Server {
 
     /// Records the shots from now on, kept in `file` (`history.json` next to
     /// the settings file) when given.
-    pub fn record_history(self: &Arc<Self>, file: Option<&Path>) -> anyhow::Result<()> {
+    pub fn record_history(self: &Arc<Self>, file: Option<&Path>) {
         if let Some(path) = file {
-            self.history.use_file(path)?;
+            self.history.use_file(path);
         }
         // Subscribed before the task runs, so no event slips through.
         let events = self.subscribe();
         tokio::spawn(record(self.clone(), events));
-        Ok(())
     }
 }
 
@@ -869,7 +873,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.json");
         let h = History::default();
-        h.use_file(&path).unwrap();
+        h.use_file(&path);
         assert!(h.persistent());
         for i in 0..CAPACITY + 5 {
             let mut s = ended(100, success(i as u64));
@@ -880,13 +884,13 @@ mod tests {
         assert_eq!(h.list()[0].id, format!("s{}", CAPACITY + 4), "newest first");
 
         let again = History::default();
-        again.use_file(&path).unwrap();
+        again.use_file(&path);
         assert_eq!(again.list(), h.list());
 
         // A damaged file is set aside, not fatal.
         std::fs::write(&path, "{ not json").unwrap();
         let fresh = History::default();
-        fresh.use_file(&path).unwrap();
+        fresh.use_file(&path);
         assert!(fresh.list().is_empty());
         assert!(dir.join("history.json.bad").exists());
 
@@ -897,9 +901,17 @@ mod tests {
         big.push(b'}');
         std::fs::write(&path, big).unwrap();
         let fresh = History::default();
-        fresh.use_file(&path).unwrap();
+        fresh.use_file(&path);
         assert!(fresh.persistent());
         assert!(dir.join("history.json.bad").exists());
+
+        // One that cannot be opened (here a folder) stays as it is, and the
+        // history is kept in memory.
+        let folder = dir.join("folder.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        let fresh = History::default();
+        fresh.use_file(&folder);
+        assert!(!fresh.persistent() && folder.is_dir());
 
         // Owner only, like the settings file.
         #[cfg(unix)]
@@ -926,7 +938,7 @@ mod tests {
         )
         .unwrap();
         let h = History::default();
-        h.use_file(&path).unwrap();
+        h.use_file(&path);
         assert_eq!(h.list().len(), 1);
         assert_eq!(h.list()[0].time_ms, Some(28_000));
         assert!(!dir.join("history.json.bad").exists(), "not set aside");
@@ -984,7 +996,7 @@ mod tests {
         std::fs::write(&path, serde_json::json!({ "shots": shots }).to_string()).unwrap();
 
         let h = History::default();
-        h.use_file(&path).unwrap();
+        h.use_file(&path);
         let causes: Vec<_> = h
             .list()
             .iter()
@@ -1012,7 +1024,7 @@ mod tests {
             "cause":"grinder_shot_replaced","running_ms":20000,"integration_id":null}]}"#;
         std::fs::write(&path, earlier).unwrap();
         let h = History::default();
-        h.use_file(&path).unwrap();
+        h.use_file(&path);
         // Kept as it was: only shots from now on are discarded.
         let old = &h.list()[0];
         assert_eq!(
@@ -1035,7 +1047,7 @@ mod tests {
         assert_eq!(outcomes, [json!("discarded"), json!("aborted")]);
         // And read back as discarded.
         let again = History::default();
-        again.use_file(&path).unwrap();
+        again.use_file(&path);
         assert_eq!(again.list()[0].outcome, ShotOutcome::Discarded);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1065,7 +1077,7 @@ mod tests {
             "kind":"aborted","reason":"aborted by user"}]}"#;
         std::fs::write(&path, older).unwrap();
         let h = History::default();
-        h.use_file(&path).unwrap();
+        h.use_file(&path);
         let shots = h.list();
         let outcomes: Vec<_> = shots.iter().map(|s| s.outcome).collect();
         assert_eq!(
@@ -1129,8 +1141,7 @@ mod tests {
     fn a_history_that_cannot_be_written_is_not_called_kept() {
         // The folder does not exist, so the file cannot be written.
         let h = History::default();
-        h.use_file(&temp_path("history").join("history.json"))
-            .unwrap();
+        h.use_file(&temp_path("history").join("history.json"));
         assert!(!h.persistent());
     }
 
@@ -1140,7 +1151,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.json");
         let h = History::default();
-        h.use_file(&path).unwrap();
+        h.use_file(&path);
         assert!(h.persistent());
 
         // The folder is gone (say, a volume that came off): the next save
@@ -1155,7 +1166,7 @@ mod tests {
         h.add(ended(30, success(28)));
         assert!(h.persistent());
         let again = History::default();
-        again.use_file(&path).unwrap();
+        again.use_file(&path);
         assert_eq!(again.list(), h.list());
         assert_eq!(again.list().len(), 2);
         let _ = std::fs::remove_dir_all(dir);

@@ -182,7 +182,7 @@ back to the flag ([how settings work](https://github.com/Skamba/gbs-anywhere/wik
 
 Extra flags go after the image name (Docker), in `GBS_ANYWHERE_ARGS` in
 `/etc/default/gbs-anywhere` (Debian package) or after `--` (cargo).
-Environment variables go before the image name with `-e`, or in that same
+An environment variable that is empty counts as not set. Environment variables go before the image name with `-e`, or in that same
 file. A flag given again wins over the one before (lists such as
 `--allow-host` add up instead), so `--control 0.0.0.0:8787` there turns on
 the control address the image and the package turn off (with Docker, publish

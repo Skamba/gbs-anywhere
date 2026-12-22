@@ -45,7 +45,7 @@ use crate::protocol::{Machine, MachineConfig};
 use axum::extract::connect_info::Connected;
 use axum::serve::IncomingStream;
 pub use browser::AllowedHosts;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::broadcast;
 
 pub(crate) use control_api::control_router;
@@ -402,7 +402,7 @@ pub async fn serve(
         grinder_router(state.clone(), cfg.accept_browser_headers)
     };
     for addr in cfg.grinder {
-        match TcpListener::bind(addr).await {
+        match listen(addr) {
             Ok(l) => {
                 tracing::info!("grinder API on http://{addr}");
                 tasks.push(spawn_server(l, grinder_app.clone(), addr, &state));
@@ -414,9 +414,7 @@ pub async fn serve(
         anyhow::bail!("no grinder-facing port could be bound");
     }
     if let Some(addr) = cfg.control {
-        let l = TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("--control: cannot listen on {addr}"))?;
+        let l = listen(addr).with_context(|| format!("--control: cannot listen on {addr}"))?;
         tracing::info!("control API on http://{addr}/api/state");
         tasks.push(spawn_server(
             l,
@@ -452,6 +450,22 @@ pub async fn serve(
     }
     ticks.abort();
     Ok(())
+}
+
+/// Listens on `addr` with TCP keepalive on, which accepted connections
+/// inherit: one whose phone left or whose grinder was switched off is closed
+/// after a few hours, rather than kept until the next restart.
+fn listen(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = match addr {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => TcpSocket::new_v6()?,
+    };
+    // As `TcpListener::bind` does; on Windows it would mean sharing the port.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.set_keepalive(true)?;
+    socket.bind(addr)?;
+    socket.listen(1024)
 }
 
 /// Both ends of a request's connection, as `ConnectInfo<Conn>`.

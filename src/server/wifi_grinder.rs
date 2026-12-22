@@ -56,12 +56,13 @@ use crate::server::Server;
 /// asks.
 const POLL: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+/// Less than `REQUEST_TIMEOUT`, so a grinder that is off counts as one the
+/// request never reached (`never_sent`).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const MIN_BACKOFF: Duration = Duration::from_secs(2);
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// The longest wait after a failed request while unpaired: someone is
-/// pairing, and a Pairing Code follows soon after the grinder answers again
-/// (say, after it restarted).
-const UNPAIRED_BACKOFF: Duration = Duration::from_secs(10);
+/// Short, as a grinder that is back may soon have a job, or a Pairing Code
+/// to show: it drops a job nobody takes within about a minute.
+const MAX_BACKOFF: Duration = Duration::from_secs(10);
 /// How long the app is asked for the pairing ID before gbs-anywhere applies
 /// to pair again, in case the pairing was cleared on the grinder meanwhile.
 const ASK_WINDOW: Duration = Duration::from_secs(60);
@@ -384,6 +385,7 @@ impl WifiGrinder {
             // completed". A fresh connection for each request avoids that.
             .pool_max_idle_per_host(0)
             .timeout(REQUEST_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .context("building the HTTP client")?;
         Ok(Self {
@@ -453,15 +455,15 @@ impl WifiGrinder {
                 Some(id) => self.serve(&server, id, &mut events).await,
             };
             if let Err(e) = outcome {
-                // Off or in standby for the night: say so once, not every minute.
+                // Off or in standby for the night: say so once, not every time.
                 let unreachable = unreachable(&e);
                 let message = format!("{e:#}");
                 if unreachable && self.reach.unreachable {
                     tracing::debug!("grinder: {e:#}");
                 } else if unreachable {
                     tracing::warn!(
-                        "grinder: not reachable (off or in standby?), checking again at least \
-                         every minute (every 10 s while not paired): {e:#}"
+                        "grinder: not reachable (off or in standby?), checking again every \
+                         10 s: {e:#}"
                     );
                 } else if self.reach.last_failure.as_deref() == Some(message.as_str()) {
                     tracing::debug!("grinder: {message}");
@@ -475,22 +477,11 @@ impl WifiGrinder {
                 if std::mem::take(&mut self.reach.answered) {
                     backoff.reset();
                 }
-                tokio::time::sleep(self.retry_delay(&mut backoff)).await;
+                backoff.wait().await;
             } else {
                 backoff.reset();
                 self.reach.last_failure = None;
             }
-        }
-    }
-
-    /// How long to wait before trying again after a failed request: the
-    /// backoff, but at most `unpaired_backoff` while there is no pairing.
-    fn retry_delay(&self, backoff: &mut Backoff) -> Duration {
-        let delay = backoff.advance();
-        if self.pairing.pairing_id.is_none() {
-            delay.min(self.cfg.unpaired_backoff)
-        } else {
-            delay
         }
     }
 }

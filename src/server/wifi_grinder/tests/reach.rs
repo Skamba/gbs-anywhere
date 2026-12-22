@@ -72,64 +72,6 @@ async fn the_app_sees_a_grinder_that_does_not_answer_until_it_does() {
 }
 
 #[tokio::test]
-async fn while_unpaired_a_failing_grinder_is_retried_soon() {
-    // The backoff caps: 20 ms doubling to 800 ms, and 50 ms while unpaired.
-    let timed = |base: &str, pairing_id: Option<u32>| {
-        let mut cfg = test_config(base);
-        cfg.min_backoff = Duration::from_millis(20);
-        cfg.max_backoff = Duration::from_millis(800);
-        cfg.unpaired_backoff = Duration::from_millis(50);
-        cfg.pairing_id = pairing_id;
-        cfg
-    };
-    let longest_gap = |times: &[Instant]| {
-        times
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .max()
-            .unwrap_or_default()
-    };
-
-    // Unpaired: the applications fail eight times in a row.
-    let (base, fake) = fake_grinder(Fake {
-        fail_applications: 8,
-        ..Fake::default()
-    })
-    .await;
-    let server = Server::new(MachineConfig::default());
-    start_link(&server, timed(&base, None));
-    wait_for("the code after the failures", || accepting(&server)).await;
-    let applied = fake
-        .lock()
-        .unwrap()
-        .requests_to(wifi::PATH_PAIRING_APPLICATION);
-    assert_eq!(applied.len(), 9);
-    let unpaired = longest_gap(&applied);
-    assert!(
-        unpaired < Duration::from_millis(300),
-        "capped: {unpaired:?}"
-    );
-
-    // Paired: the job requests fail six times in a row, and the waits grow
-    // as before (20, 40, 80, 160, 320, 640 ms).
-    let (base, fake) = fake_grinder(Fake {
-        paired: Some(PAIRING_ID),
-        fail_jobs: 6,
-        ..Fake::default()
-    })
-    .await;
-    let server = Server::new(MachineConfig::default());
-    start_link(&server, timed(&base, Some(PAIRING_ID)));
-    wait_for("paired after the failures", || paired(&server)).await;
-    let polled = fake.lock().unwrap().requests_to(wifi::PATH_BREW_JOBS);
-    let paired_gap = longest_gap(&polled);
-    assert!(
-        paired_gap >= Duration::from_millis(600),
-        "not capped: {paired_gap:?}"
-    );
-}
-
-#[tokio::test]
 async fn a_grinder_that_turns_the_application_down_is_not_set_up() {
     // It answers, but not for pairing: the app offers the setup, until the
     // grinder takes an application.

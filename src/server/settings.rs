@@ -877,7 +877,7 @@ mod tests {
         // pairing file.
         let x = Server::new(MachineConfig::default());
         let file = SettingsFile::open(&settings).unwrap();
-        x.record_history(Some(&history)).unwrap();
+        x.record_history(Some(&history));
         let startup = Startup {
             pairing_file: Some(pairing.clone()),
             ..Startup::default()
