@@ -310,12 +310,13 @@
    *  `request_failed` when no answer came (the server restarts, the WiFi
    *  dropped), `request_status` for an answer without the API's error
    *  body. */
-  // Bound both the response and its body. Writes and event streams have
-  // separate lifetimes and never use this deadline.
-  async function poll(path) {
+  // Bound both the response and its body: a request that hangs (WiFi gone,
+  // phone asleep) fails, so it is tried again. What the person writes and
+  // event streams have separate lifetimes and never use this deadline.
+  async function poll(path, opts) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
-    try { return await api(path, { signal: controller.signal }); }
+    try { return await api(path, Object.assign({ signal: controller.signal }, opts)); }
     finally { clearTimeout(timer); }
   }
 
@@ -584,6 +585,13 @@
     }
     if (sc === "error" && outcome && outcome.seq <= ui.dismissed) sc = "ready";
     return { sc, reason, cause, outcome, started: lastOf(["shot_started"]), job: lastOf(["grinder_grind_finished"]) };
+  }
+
+  /** Whether the shot of this `shot_reported` never got to the grinder: an
+   *  E64 WS that was off or out of WiFi did not fetch it. */
+  function shotMissedByGrinder(ev) {
+    const end = ev && ev.kind === "shot_reported" && lastOf(["shot_finished"]);
+    return !!(end && end.seq > ev.seq && end.missed_by_grinder);
   }
 
   // Per state: the tone and badge (its catalog key, or "" for none) of each step.
@@ -916,6 +924,7 @@
     // connects or pairs.
     const stop = stopOf(sys, f);
     let plan = PLANS[f.sc];
+    if (f.sc === "done" && shotMissedByGrinder(f.outcome)) plan = [plan[0], plan[1], ["skip", "badge.skipped"]];
     // Also after a shot, whose result stays in steps 2 and 3.
     if (stop && sys.def.step1 === "wait") plan = [["wait", "badge.waiting"], ...plan.slice(1)];
     else if (stop && ["ready", "done", "error", "aborted"].includes(f.sc)) plan = [[sys.tone === "warn" ? "warn" : "error", "badge.blocked"], ...plan.slice(1)];
@@ -1119,7 +1128,11 @@
     // in_grinder_range does not say on which side a shot missed, so the
     // time picks the wording: a shot too short also gets the hint to grind
     // finer by hand.
-    if (range && res.time_ms <= range.min_ms) {
+    if (shotMissedByGrinder(ev)) {
+      result = t("outcome.missed");
+      change = t("outcome.unchanged");
+      sum = t("start.step3.sum.missed");
+    } else if (range && res.time_ms <= range.min_ms) {
       result = t("outcome.tooShort", { time: secs(secsShot) });
       change = t("outcome.finerByHand");
       sum = t("start.step3.sum.tooShort");
@@ -2207,7 +2220,7 @@
     if (recheckInFlight || !S.settings.update_check) return;
     recheckInFlight = true;
     $("v-check").setAttribute("aria-disabled", "true");
-    try { await api("/api/update/check", { method: "POST" }); } catch (_) {}
+    try { await poll("/api/update/check", { method: "POST" }); } catch (_) {}
     recheckInFlight = false;
     tick();
   }
@@ -2246,7 +2259,7 @@
     histLoading = true;
     histTried = Date.now();
     try {
-      hist = await api("/api/history");
+      hist = await poll("/api/history");
       histGen++;
       histState = "ok";
     } catch (e) {
@@ -2428,7 +2441,7 @@
 
   async function fetchLog() {
     try {
-      const r = await api("/api/log?after=" + log.last);
+      const r = await poll("/api/log?after=" + log.last);
       if (typeof r.capacity === "number") log.capacity = r.capacity;
       if (typeof r.last_seq === "number" && r.last_seq < log.last) { restartLog(); return null; }
       addLines(r.lines);
@@ -2463,7 +2476,7 @@
   // between the fetch and the stream. It is reopened by hand after an error,
   // with the newest `after` and after a fetch that notices a server restart.
   function connectLog() {
-    if (log.state !== "live" || log.es) return;
+    if (log.state !== "live" || log.es || document.hidden) return;
     const es = new EventSource("/api/log/stream?after=" + log.last);
     log.es = es;
     es.addEventListener("open", () => { log.connected = true; renderLog(); });
@@ -2477,7 +2490,7 @@
     });
   }
   async function reconnectLog() {
-    if (log.state !== "live" || log.es || log.poll) return;
+    if (log.state !== "live" || log.es || log.poll || document.hidden) return;
     const ok = await fetchLog();
     if (ok == null || log.state !== "live" || log.es || log.poll) return;   // a restart: openLog took over
     if (ok) { renderLog(); startLogFeed(); } else retryLog();
@@ -4056,13 +4069,18 @@
   // The stream names each event by its kind (the server's MachineEvent); a
   // test in server/page.rs checks this list against it.
   const EVENT_KINDS = ["grinder_grind_finished", "grinder_shot_requested", "shot_started", "shot_reported", "shot_aborted", "shot_finished"];
+  let eventStream = null;
   function connectEvents() {
-    if (!window.EventSource) return;
-    const es = new EventSource("/api/events/stream");
+    if (!window.EventSource || eventStream || document.hidden) return;
+    const es = eventStream = new EventSource("/api/events/stream");
     const onEvent = () => tick();
     for (const k of EVENT_KINDS) es.addEventListener(k, onEvent);
     es.addEventListener("open", () => { sseOpen = true; tick(); });
-    es.addEventListener("error", () => { sseOpen = false; if (es.readyState === 2) setTimeout(connectEvents, 5000); });
+    es.addEventListener("error", () => {
+      if (es !== eventStream) return;
+      sseOpen = false;
+      if (es.readyState === 2) { eventStream = null; setTimeout(connectEvents, 5000); }
+    });
   }
 
   let lastPoll = 0;
@@ -4073,7 +4091,19 @@
     if (performance.now() - lastPoll >= every - 50) { lastPoll = performance.now(); tick(); }
   }, 250);
   setInterval(() => { renderClock(); renderSetupTimer(); }, 250);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  // A hidden page holds no streams: a browser opens only six connections to
+  // the server, for all its tabs together.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (eventStream) { eventStream.close(); eventStream = null; }
+      sseOpen = false;
+      stopLogFeed();
+      return;
+    }
+    tick();
+    connectEvents();
+    reconnectLog();
+  });
 
   setLanguage();
   applyStatic();

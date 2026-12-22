@@ -588,7 +588,7 @@ impl Backoff {
     }
 
     /// The current delay, doubling it for next time (no sleep).
-    pub(crate) fn advance(&mut self) -> Duration {
+    fn advance(&mut self) -> Duration {
         let d = self.next;
         self.next = (d * 2).min(self.max);
         d

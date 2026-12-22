@@ -1,20 +1,23 @@
 //! Brew jobs: each Grind-by-Sync grind starts a brew, and the shot (or its
 //! cancellation) goes back to the grinder.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 
 use super::PAIRING_ID;
 use super::{
-    Fake, Setup, brewing, job, paired, pairing_file, polls, report, saved_id, taken, wifi,
+    Fake, POLL_IN_TESTS, Setup, brewing, job, paired, pairing_file, polls, report, saved_id,
+    serve_shared, start_link, taken, test_config, wifi,
 };
 use crate::protocol::{
     AbortCause, GrinderRange, MachineConfig, MachineError, MachineEvent, ShotResult,
 };
 use crate::server::history::ShotOutcome;
-use crate::server::wait_for;
 use crate::server::wifi_grinder::{ProblemCause, ResultProblem};
+use crate::server::{Server, wait_for};
 
 #[tokio::test]
 async fn pairs_takes_the_job_at_once_then_sends_the_shot() {
@@ -286,7 +289,7 @@ async fn a_shot_too_long_for_the_grinder_never_reaches_it_as_a_fast_one() {
         ),
     ] {
         let (server, fake) = Setup::new(Fake::default()).start().await;
-        server.record_history(None).unwrap();
+        server.record_history(None);
         wait_for("pairing", || paired(&server)).await;
         let mut long = job("g-1", 30_000);
         long["durationExpectedMs"] = json!(target_ms);
@@ -424,7 +427,7 @@ async fn the_newest_job_is_the_shot_being_pulled() {
 #[tokio::test]
 async fn a_newer_grind_cancels_one_still_waiting() {
     let (server, fake) = Setup::new(Fake::default()).start().await;
-    server.record_history(None).unwrap();
+    server.record_history(None);
     wait_for("pairing", || paired(&server)).await;
     fake.lock().unwrap().jobs.push(job("first", 36_000));
     wait_for("the first job taken", || taken(&fake) == 1).await;
@@ -614,4 +617,36 @@ async fn a_result_whose_reply_was_lost_is_not_reported_as_lost() {
     let w = wifi(&server);
     assert_eq!((w.problem, w.problem_cause), (None, None), "{}", w.detail);
     assert!(w.detail.starts_with("sent 27.0 s, 40.0 g"), "{}", w.detail);
+}
+
+#[tokio::test]
+async fn a_result_that_never_left_is_not_called_sent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let fake = Arc::new(Mutex::new(Fake::default()));
+    let serving = serve_shared(listener, fake.clone());
+    let mut cfg = test_config(&format!("http://{addr}"));
+    cfg.min_backoff = POLL_IN_TESTS;
+    cfg.max_backoff = POLL_IN_TESTS;
+    let server = Server::new(MachineConfig::default());
+    start_link(&server, cfg);
+    wait_for("pairing", || paired(&server)).await;
+    fake.lock().unwrap().jobs.push(job("g-1", 40_000));
+    wait_for("the job taken", || taken(&fake) == 1).await;
+
+    // The grinder is off when the shot is entered, and has forgotten the job
+    // when it is back.
+    serving.abort();
+    wait_for("the grinder off", || wifi(&server).unreachable).await;
+    report(&server, 27.0, 40.0);
+    tokio::time::sleep(polls(4)).await;
+    fake.lock().unwrap().ongoing.clear();
+    let listener = TcpListener::bind(addr).await.expect("the port is free");
+    serve_shared(listener, fake.clone());
+    // "Delayed" until then, and never "sent".
+    wait_for("the problem", || {
+        wifi(&server).problem_cause
+            == Some(ProblemCause::Result(ResultProblem::GrinderResultExpired))
+    })
+    .await;
 }

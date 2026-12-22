@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 // The app page as a template: `index.html` names where the styles and the
 // script go, and `app.js` where the texts and the version go. `page()` fills
@@ -48,6 +49,16 @@ pub(super) fn page() -> &'static str {
         fill(PAGE_HTML, &[(CSS_SLOT, styles), (JS_SLOT, script.as_str())])
     });
     &PAGE
+}
+
+/// The page's `ETag`: another one for every other page.
+pub(super) fn etag() -> &'static str {
+    static ETAG: LazyLock<String> = LazyLock::new(|| {
+        let hash = Sha256::digest(page());
+        let hex: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+        format!("\"{hex}\"")
+    });
+    &ETAG
 }
 
 /// `template` with each slot replaced by its text, in order; what is filled
@@ -473,7 +484,9 @@ mod tests {
                 AbortCause::ShotTimedOut,
                 std::time::Duration::from_secs(180),
             ),
-            MachineEvent::ShotFinished,
+            MachineEvent::ShotFinished {
+                missed_by_grinder: false,
+            },
         ];
         for event in &all {
             // No wildcard: a new event has to be named here, next to `all`.
@@ -483,7 +496,7 @@ mod tests {
                 | MachineEvent::ShotStarted { .. }
                 | MachineEvent::ShotReported { .. }
                 | MachineEvent::ShotAborted { .. }
-                | MachineEvent::ShotFinished => {}
+                | MachineEvent::ShotFinished { .. } => {}
             }
         }
         let kinds: BTreeSet<String> = all

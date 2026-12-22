@@ -104,7 +104,7 @@ impl ShotResult {
 
     /// Heaviest shot weight in grams, as an E65/E80 takes it (5 kg); more is
     /// a typo or a scale fault.
-    pub(crate) const MAX_WEIGHT_G: f64 = 5000.0;
+    pub const MAX_WEIGHT_G: f64 = 5000.0;
 
     /// A typed shot time in seconds, or `None` unless it is a number from 0
     /// to `Self::MAX_TIME`.
@@ -235,7 +235,11 @@ pub enum MachineEvent {
         running_ms: u64,
     },
     /// The shot is over and the machine back to `ON`.
-    ShotFinished,
+    ShotFinished {
+        /// None of the E64 WS's polls saw the result, so it did not get it:
+        /// it was off or its WiFi was away for longer than `UNSEEN_HOLD`.
+        missed_by_grinder: bool,
+    },
 }
 
 impl MachineEvent {
@@ -583,12 +587,13 @@ impl Machine {
             result,
             aborted: false,
             // Only an E64 WS that polls takes its result from a poll; an
-            // E65/E80 takes it over the Local WiFi link.
+            // E65/E80 takes it over the Local WiFi link. It polled around the
+            // knob press; its WiFi may have been away since.
             unseen: requested_by_grinder
                 && !self.brew_job
                 && self
                     .last_poll
-                    .is_some_and(|p| now.saturating_duration_since(p) < UNSEEN_HOLD),
+                    .is_some_and(|p| since.saturating_duration_since(p) < UNSEEN_HOLD),
         };
         self.last_shot = Some(result);
         self.push(
@@ -635,7 +640,12 @@ impl Machine {
                 if now >= until && (!unseen || now >= until + UNSEEN_HOLD) =>
             {
                 self.phase = Phase::Ready;
-                self.push(now, MachineEvent::ShotFinished);
+                self.push(
+                    now,
+                    MachineEvent::ShotFinished {
+                        missed_by_grinder: unseen,
+                    },
+                );
             }
             _ => {}
         }
@@ -734,8 +744,15 @@ impl Machine {
 
     fn abort_shot(&mut self, now: Instant, since: Instant, cause: AbortCause) {
         let running = now.saturating_duration_since(since);
+        // The hold is for the E64 WS's polls. The newer grind of an E65/E80
+        // is already waiting for its shot.
+        let hold = if cause == AbortCause::GrinderShotReplaced {
+            Duration::ZERO
+        } else {
+            self.config.finishing_hold
+        };
         self.phase = Phase::Finishing {
-            until: now + self.config.finishing_hold,
+            until: now + hold,
             result: ShotResult::new(running, 0.0),
             aborted: true,
             unseen: false,
@@ -762,6 +779,17 @@ mod tests {
     use crate::protocol::{BrewState, GrinderEvent, GrinderModel};
 
     const POLL: Duration = Duration::from_secs(2);
+
+    /// Whether the last shot that finished by `t` was missed by the grinder.
+    fn missed(m: &mut Machine, t: Instant) -> Option<bool> {
+        m.tick(t);
+        m.events_after(0)
+            .filter_map(|e| match e.event {
+                MachineEvent::ShotFinished { missed_by_grinder } => Some(missed_by_grinder),
+                _ => None,
+            })
+            .last()
+    }
 
     /// Polls the machine every 2 s through the grinder model, like the real
     /// grinder, and returns the accepted shot time if any.
@@ -970,6 +998,19 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_brew_job_does_not_wait_for_the_hold() {
+        let t = Instant::now();
+        let mut m = Machine::new(MachineConfig::default());
+        let grind = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT":36}"#).unwrap();
+        assert!(m.on_brew_job(t, grind.clone(), None));
+        m.give_up(t, AbortCause::GrinderShotReplaced).unwrap();
+        assert!(m.on_brew_job(t, grind.clone(), None), "at once");
+        // Any other end is shown for the hold.
+        m.abort(t).unwrap();
+        assert!(!m.on_brew_job(t, grind, None));
+    }
+
+    #[test]
     fn a_result_waits_for_a_poll_that_sees_it() {
         let mut t = Instant::now();
         let mut m = Machine::new(MachineConfig::default());
@@ -990,6 +1031,20 @@ mod tests {
         assert_eq!(poll_until_ready(&mut m, &mut g, t), Some(25_000));
         assert!(matches!(m.phase(t + POLL), Phase::Ready));
 
+        // Its WiFi goes right after the knob press and is back 8 s after the
+        // result, over a minute later.
+        let _ = m.grinder_mako(t);
+        g.request_start();
+        m.on_start_request(t, Some(9));
+        g.observe(&m.grinder_mako(t));
+        t += Duration::from_secs(63);
+        m.report_shot(t, ShotResult::new(Duration::from_secs(30), 36.0))
+            .unwrap();
+        t += Duration::from_secs(8);
+        assert_eq!(poll_until_ready(&mut m, &mut g, t), Some(30_000));
+        assert_eq!(missed(&mut m, t + POLL), Some(false));
+        t += POLL;
+
         // A grinder that never comes back: ready a minute after the hold.
         let _ = m.grinder_mako(t);
         m.on_start_request(t, Some(9));
@@ -1001,6 +1056,7 @@ mod tests {
             Phase::Finishing { .. }
         ));
         assert!(matches!(m.phase(t + hold + UNSEEN_HOLD), Phase::Ready));
+        assert_eq!(missed(&mut m, t + hold + UNSEEN_HOLD), Some(true));
 
         // Started by hand, or aborted: the hold as set.
         let t = t + Duration::from_secs(600);

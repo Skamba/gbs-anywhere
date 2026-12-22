@@ -8,7 +8,7 @@ use anyhow::{Context, bail};
 
 use super::{
     ACCEPT_SETTLE, ASK_WINDOW, MAX_BACKOFF, MIN_BACKOFF, POLL, REFUSED_FOR, RESTART_QUIET,
-    UNCONFIRMED_POLL, UNPAIRED_BACKOFF,
+    UNCONFIRMED_POLL,
 };
 use crate::protocol::wifi;
 
@@ -37,11 +37,9 @@ pub(crate) struct WifiConfig {
     /// `UNCONFIRMED_POLL`).
     pub(crate) unconfirmed_poll: Duration,
     /// The wait after a failed request, from `min_backoff` doubling up to
-    /// `max_backoff`, and at most `unpaired_backoff` while unpaired (see
-    /// `UNPAIRED_BACKOFF`).
+    /// `max_backoff`.
     pub(crate) min_backoff: Duration,
     pub(crate) max_backoff: Duration,
-    pub(crate) unpaired_backoff: Duration,
     /// How long the app is asked for the pairing ID at a time (see
     /// `ASK_WINDOW`).
     pub(crate) ask_window: Duration,
@@ -75,7 +73,6 @@ impl WifiConfig {
             unconfirmed_poll: UNCONFIRMED_POLL,
             min_backoff: MIN_BACKOFF,
             max_backoff: MAX_BACKOFF,
-            unpaired_backoff: UNPAIRED_BACKOFF,
             ask_window: ASK_WINDOW,
         })
     }

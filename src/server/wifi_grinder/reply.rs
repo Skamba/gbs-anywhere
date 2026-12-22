@@ -109,3 +109,10 @@ pub(super) fn unreachable(e: &anyhow::Error) -> bool {
         .filter_map(|c| c.downcast_ref::<reqwest::Error>())
         .any(|r| r.is_connect() || r.is_timeout())
 }
+
+/// Whether the request never left for the grinder: connecting failed.
+pub(super) fn never_sent(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<reqwest::Error>())
+        .any(reqwest::Error::is_connect)
+}

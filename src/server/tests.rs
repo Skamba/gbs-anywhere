@@ -314,7 +314,25 @@ async fn the_app_comes_in_one_response() {
     assert_eq!(kind, "text/html; charset=utf-8");
     assert_eq!(res.headers()["x-content-type-options"], "nosniff");
     assert_eq!(res.headers()["referrer-policy"], "no-referrer");
+    let tag = res.headers()["etag"].to_str().unwrap().to_owned();
+    assert_eq!(res.headers()["cache-control"], "no-cache");
     assert_eq!(res.text().await.unwrap(), page::page());
+
+    // Opened again: the browser's copy, while it is still the same page.
+    for (known, status) in [
+        (tag.clone(), 304),
+        (format!("\"x\", W/{tag}"), 304),
+        ("\"x\"".into(), 200),
+    ] {
+        let res = crate::http::client()
+            .get(format!("{base}/"))
+            .header("if-none-match", known)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), status);
+        assert_eq!(res.headers()["etag"].to_str().unwrap(), tag);
+    }
 }
 
 #[tokio::test]
@@ -1081,7 +1099,7 @@ async fn the_log_is_kept_for_the_app() {
 async fn shots_the_grinder_asked_for_go_into_the_history() {
     let (base, x) = start_server().await;
     let dir = temp_dir("history");
-    x.record_history(Some(&dir.join("history.json"))).unwrap();
+    x.record_history(Some(&dir.join("history.json")));
     let mut grinder = Grinder::new(&base);
     let post = reqwest::Method::POST;
 
@@ -1259,7 +1277,7 @@ async fn the_state_says_which_shot_times_the_grinder_takes() {
 #[tokio::test]
 async fn an_e65_shot_counts_within_15_s_of_its_target_time() {
     let (base, x) = start_server().await;
-    x.record_history(None).unwrap();
+    x.record_history(None);
     let job = crate::protocol::GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT":40}"#).unwrap();
 
     // A target time, a shot that long, and whether the grinder adjusts from
