@@ -1027,8 +1027,6 @@ mod tests {
             )
         };
         let in_readme = [
-            format!("checks the pairing {settle} s after you tap"),
-            format!("it checks every {slow} s"),
             format!("Shots of {} s or less and over {} s", s(min), s(max)),
             format!(
                 "only from a shot over {} s and within {} s of the",
@@ -1045,7 +1043,6 @@ mod tests {
                 MAX_FINISHING_HOLD.as_secs(),
                 E64_POLL_INTERVAL.as_secs()
             ),
-            format!("the last {shots} shots the grinder asked for"),
         ];
         for phrase in in_readme {
             assert!(readme.contains(&phrase), "not in README.md: {phrase}");

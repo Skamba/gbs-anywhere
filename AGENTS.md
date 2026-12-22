@@ -275,7 +275,9 @@ messages and pull requests:
 - Every release updates the [wiki](https://github.com/Skamba/gbs-anywhere/wiki)
   (its own repository, `gbs-anywhere.wiki`): once the release is out, bring
   the pages its changes touch in line with it. README.md links there for new
-  users, so the wiki describes the latest release, not `main`.
+  users, so the wiki describes the latest release, not `main`. The
+  step-by-step guides are only in the wiki; README.md keeps the quick start
+  and the reference (network, options, API).
 - Commit messages have an imperative subject line of at most about 70
   characters and a body that explains why.
 
