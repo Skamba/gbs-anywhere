@@ -56,7 +56,7 @@
 //! * `grinder`: the link: `peer`, `polls`, `requests`, `last_poll_age_ms`, and `wifi` for an E65/E80 (see `grinder.wifi` below).
 //! * `grinder.last_grind`: `target_weight_g`, `filter`, `raw`.
 //! * `grinder.grind_blocked`: `cause`, e.g. `machine_tank_empty`, and `grinder_message`, what the grinder shows, in English.
-//! * `grinder.shot_range`: the shot times the grinder adjusts from for its current or last request, over `min_ms` and up to `max_ms`, as `in_grinder_range` checks them: 10 000 and 80 000 after an E64 WS knob press, 15 000 below (but at least 10 000) and 15 000 above the target time after an E65/E80 brew job; `null` before the grinder's first request and after a brew job without a target time.
+//! * `grinder.shot_range`: the shot times the grinder adjusts from for its current or last request, over `min_ms` and up to `max_ms`, as `in_grinder_range` checks them: 10 000 and 80 000 after an E64 WS knob press, 15 000 below (but at least 10 000) and 15 000 above the target time (but at most 65 535) after an E65/E80 brew job; `null` before the grinder's first request and after a brew job without a target time.
 //! * `machine`: the current `mako` reply, the `overrides`, and its `config` (`shot_window_s`, 0 for no limit, `finishing_hold_s`, …).
 //! * `integrations`: each with
 //!   * its `id` (e.g. `la_marzocco`, `la_marzocco-2`, as `integration_id` names it on `shot_reported`), `kind`, `title` and `subject` (what it watches once known, e.g. a machine's serial number and model; else empty);
@@ -962,7 +962,7 @@ mod tests {
     fn the_api_reference_has_the_current_numbers() {
         use crate::protocol::{
             E64_POLL_INTERVAL, GrinderRange, MAX_EXTRACTION_TIME_MS, MAX_FINISHING_HOLD,
-            MAX_OFF_TARGET_MS, MIN_EXTRACTION_TIME_MS, MIN_FINISHING_HOLD,
+            MAX_OFF_TARGET_MS, MAX_WIFI_SHOT_MS, MIN_EXTRACTION_TIME_MS, MIN_FINISHING_HOLD,
         };
         use crate::server::settings::{
             DEFAULT_SHOT_WINDOW_S, MAX_SHOT_WINDOW_S, MIN_SHOT_WINDOW_S,
@@ -1000,10 +1000,11 @@ mod tests {
                 grouped(max)
             ),
             format!(
-                "{} below (but at least {}) and {} above the target time",
+                "{} below (but at least {}) and {} above the target time (but at most {})",
                 grouped(off),
                 grouped(min),
-                grouped(off)
+                grouped(off),
+                grouped(MAX_WIFI_SHOT_MS)
             ),
             format!("the last {shots} shots the grinder asked for"),
             format!("`capacity` ({shots})"),

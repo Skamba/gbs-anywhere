@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 use super::{
     EXTRACTION_STATUS_BREWING, EXTRACTION_STATUS_FINISHED, EXTRACTION_STATUS_IDLE,
     EXTRACTION_STATUS_USER_ABORT, GrindResult, MAX_EXTRACTION_TIME_MS, MAX_OFF_TARGET_MS,
-    MIN_EXTRACTION_TIME_MS, MachineIdentity, MachineStatus, MakoState,
+    MAX_WIFI_SHOT_MS, MIN_EXTRACTION_TIME_MS, MachineIdentity, MachineStatus, MakoState,
 };
 
 /// Tunables, shown as `machine.config` in `GET /api/state`.
@@ -141,13 +141,17 @@ impl GrinderRange {
 
     /// An E65/E80 GbS's, for a brew job that aims for `target_ms`: within
     /// 15 s of it ([`MAX_OFF_TARGET_MS`]), but never down to 10 s
-    /// ([`MIN_EXTRACTION_TIME_MS`]).
+    /// ([`MIN_EXTRACTION_TIME_MS`]) nor over the longest time it can take
+    /// ([`MAX_WIFI_SHOT_MS`]).
     pub(crate) fn around(target_ms: u32) -> Self {
+        let max_ms = target_ms
+            .saturating_add(MAX_OFF_TARGET_MS)
+            .min(MAX_WIFI_SHOT_MS);
         Self {
             min_ms: target_ms
                 .saturating_sub(MAX_OFF_TARGET_MS)
-                .max(MIN_EXTRACTION_TIME_MS),
-            max_ms: target_ms.saturating_add(MAX_OFF_TARGET_MS),
+                .clamp(MIN_EXTRACTION_TIME_MS, max_ms),
+            max_ms,
         }
     }
 
@@ -813,12 +817,17 @@ mod tests {
         assert_eq!(window(20_000), (10_000, 35_000));
         assert_eq!(window(12_000), (10_000, 27_000));
         assert_eq!(window(5_000), (10_000, 20_000));
+        // Nor over the longest time the grinder can take, however long.
+        assert_eq!(window(60_000), (45_000, 65_535));
+        assert_eq!(window(u32::MAX), (65_535, 65_535));
         for (target_ms, ms, expected) in [
             (28_000, 13_000, false),
             (28_000, 43_000, true),
             (24_000, 11_000, true),
             (20_000, 10_000, false),
             (20_000, 10_001, true),
+            (60_000, 65_535, true),
+            (60_000, 65_536, false),
         ] {
             let adjusts = GrinderRange::around(target_ms).contains(ms);
             assert_eq!(adjusts, expected, "{ms} ms for {target_ms} ms");

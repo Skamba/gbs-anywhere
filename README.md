@@ -276,7 +276,10 @@ as discarded.
 
 The grinder adjusts only from a shot over 10 s and within 15 s of the
 recipe's **Brew Time** (for 28 s: over 13 s, up to 43 s; for 20 s: over
-10 s, up to 35 s), and not from an aborted shot.
+10 s, up to 35 s), and not from an aborted shot. It can't take a time over
+65.5 s: a longer shot reaches it as 65.5 s, or as cancelled when the recipe's
+**Brew Time** is so long that it would adjust from that. The History keeps the
+time you measured.
 
 **On an ESP32-S3 instead of a computer**
 

@@ -21,6 +21,9 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::MAX_WIFI_SHOT_MS;
+use super::machine::GrinderRange;
+
 /// The API version the grinder speaks.
 pub(crate) const API_VERSION: u32 = 1;
 
@@ -128,6 +131,17 @@ impl BrewJob {
         let ms = self.duration_expected_ms?;
         (ms.is_finite() && ms >= 1.0).then(|| ms.min(f64::from(u32::MAX)) as u32)
     }
+
+    /// Whether the grinder would adjust from a false time if it got this shot:
+    /// it is over [`MAX_WIFI_SHOT_MS`], and that time, sent in its place, is
+    /// one the grinder learns from. Only for a target over about 50 s; below,
+    /// the grinder ignores [`MAX_WIFI_SHOT_MS`] as too long, as it should.
+    pub(crate) fn would_mislead(&self, time_ms: u32) -> bool {
+        time_ms > MAX_WIFI_SHOT_MS
+            && self
+                .target_ms()
+                .is_some_and(|t| GrinderRange::around(t).contains(MAX_WIFI_SHOT_MS))
+    }
 }
 
 /// Reply to [`PATH_BREW_JOBS`].
@@ -191,8 +205,9 @@ impl BrewDone {
     /// Most a shot can weigh when sent: a typo, not coffee, beyond this.
     pub(crate) const MAX_MASS_MG: u64 = 5_000_000;
 
-    /// The answer to `job`: `time_ms` and `grams` as measured (`grams` is
-    /// kept between 0 and [`Self::MAX_MASS_MG`]).
+    /// The answer to `job`: `time_ms` and `grams` as measured (`time_ms` is
+    /// kept to [`MAX_WIFI_SHOT_MS`], `grams` between 0 and
+    /// [`Self::MAX_MASS_MG`]).
     pub(crate) fn new(
         pairing_id: u32,
         job: &BrewJob,
@@ -210,7 +225,7 @@ impl BrewDone {
             version: API_VERSION,
             pairing_id,
             grind_uuid: job.grind_uuid.clone(),
-            duration_final_ms: time_ms,
+            duration_final_ms: time_ms.min(MAX_WIFI_SHOT_MS),
             mass_final_mg: mg,
             brew_event_uuid,
             result,
@@ -303,6 +318,41 @@ mod tests {
         assert_eq!(mass(-1.0), 0);
         assert_eq!(mass(f64::NAN), 0);
         assert_eq!(mass(1e300), BrewDone::MAX_MASS_MG, "no wrap-around");
+        let sent = |ms: u32| {
+            BrewDone::new(7, &job, BrewResult::Success, ms, 30.0, String::new()).duration_final_ms
+        };
+        assert_eq!(sent(65_535), 65_535);
+        assert_eq!(sent(65_536), 65_535, "no wrap-around");
+        assert_eq!(sent(82_315), 65_535);
+    }
+
+    #[test]
+    fn a_shot_too_long_to_send_misleads_only_near_a_long_target() {
+        let job = |target_ms: Option<u32>| -> BrewJob {
+            serde_json::from_value(json!({ "grindUuid": "g-1", "durationExpectedMs": target_ms }))
+                .unwrap()
+        };
+        for (target_ms, time_ms, misleads) in [
+            // 65.5 s is over the window of these targets: ignored, as it should.
+            (Some(28_000), 82_315, false),
+            (Some(45_000), 82_315, false),
+            (Some(50_534), 82_315, false),
+            // In the window of these.
+            (Some(50_535), 82_315, true),
+            (Some(60_000), 65_536, true),
+            (Some(60_000), 65_535, false),
+            (Some(80_000), 85_000, true),
+            // Under the window of this one: ignored too.
+            (Some(90_000), 95_000, false),
+            (None, 82_315, false),
+        ] {
+            let job = job(target_ms);
+            assert_eq!(
+                job.would_mislead(time_ms),
+                misleads,
+                "{time_ms} ms for {target_ms:?}"
+            );
+        }
     }
 
     #[test]
