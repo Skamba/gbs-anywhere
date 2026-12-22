@@ -6,19 +6,18 @@ a minor release may change behaviour.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
-Opening the **Status** tab now looks for a newer release right away (at most
-once a minute), so the update card is current instead of up to a day old. The
-daily check and the `--update-check off` switch are unchanged. New endpoint
-`POST /api/update/check`.
-
-- **Check now** on the gbs-anywhere card under **Status** looks for a newer
-  release right away, and the card says when it last looked. Turning the
-  check on in the app looks right away too, rather than a minute later, and
-  so does opening the page on the **Status** tab (a reload, a bookmark),
-  which didn't before.
-
+- Opening the **Status** tab, also by a reload or a bookmark, looks for a
+  newer release right away (at most once a minute), so the update card is
+  current instead of up to a day old. The daily check and the
+  `--update-check off` switch are unchanged. New endpoint
+  `POST /api/update/check`.
+- **Check now** on the gbs-anywhere card under **Status** looks right away
+  too, and the card says when it last looked. So does turning the check on in
+  the app, rather than a minute later.
 - **Reconnect** in an integration's ⋮ menu starts it over with its settings,
   as saving them does, also for one set on the command line. While the card
   shows an error, it offers the same as **Try again now**: after confirming
@@ -34,8 +33,8 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   their filter in a second row. In `GET /api/history`, `outcome` is then
   `discarded`, with `cause` still `grinder_shot_replaced`; shots saved
   before keep `aborted`. An older build leaves these shots out and saves
-  the history without them. The filters are a little narrower, so the first row stays on
-  one line.
+  the history without them. The filters are a little narrower, so the first
+  row stays on one line.
 
 ### Fixed
 
@@ -82,17 +81,28 @@ daily check and the `--update-check off` switch are unchanged. New endpoint
   holds anything but letters, digits, dots and hyphens, or more than 64 of
   them, as it already did for the rest of the tag, so it can't put other
   text into the log or the app.
-A shot weight over 5000 g, or below 0, sent through `POST /api/shot/result` is refused with `shot_result_invalid` instead of reaching the grinder; an integration's weight outside that range counts as missing, so the recipe weight is used.
-The Debian package depends on `ca-certificates`: without the system's certificate authorities, the update check and La Marzocco's cloud could not connect.
-A grinder address that only looks like one, such as `1.2.3.256`, is refused in the app as `settings_invalid` (400), not as a failed grinder link (500).
-E65/E80: a shot reported while a slow brew-job request was under way, followed by a new grind, was not sent to the grinder.
-E65/E80: when the grinder took a shot's result but the reply was lost, the retry no longer ends in "the shot did not reach the grinder in time".
-`--log`: a grinder that hung up while its line started the file over no longer leaves the transcript writing into `<file>.1` and emptying it.
-The Log card no longer stays on "connecting" when its first request fails; it tries again every 3 s.
-Typing a shot time or weight no longer flashes an error at "28." or "40," before the last digit.
-The Log link next to the last error is 44 px high, like the other buttons.
-On an E65/E80, a shot started without a grind no longer says the grinder counts it as a flush: the grinder does not see it.
-
+- A shot weight over 5000 g, or below 0, sent through `POST /api/shot/result`
+  is refused with `shot_result_invalid` instead of reaching the grinder; an
+  integration's weight outside that range counts as missing, so the recipe
+  weight is used.
+- The Debian package depends on `ca-certificates`: without the system's
+  certificate authorities, the update check and La Marzocco's cloud could not
+  connect.
+- A grinder address that only looks like one, such as `1.2.3.256`, is refused
+  in the app as `settings_invalid` (400), not as a failed grinder link (500).
+- E65/E80: a shot reported while a slow brew-job request is under way and
+  followed by a new grind now reaches the grinder; it was lost before.
+- E65/E80: when the grinder took a shot's result but the reply was lost, the
+  retry no longer ends in "the shot did not reach the grinder in time".
+- `--log`: a grinder that hung up while its line started the file over no
+  longer leaves the transcript writing into `<file>.1` and emptying it.
+- The Log card no longer stays on "connecting" when its first request fails;
+  it tries again every 3 s.
+- Typing a shot time or weight no longer flashes an error at "28." or "40,"
+  before the last digit.
+- The Log link next to the last error is 44 px high, like the other buttons.
+- On an E65/E80, a shot started without a grind no longer says the grinder
+  counts it as a flush: the grinder does not see it.
 - **Check now** is greyed out for a minute after each look, the time in
   which gbs-anywhere ignores another one, rather than looking tappable and
   doing nothing (also right after GitHub could not be reached). `update` in
