@@ -1256,6 +1256,8 @@ mod tests {
         assert!(matches!(e, Err(SettingsError::Save(_))), "{e:?}");
         assert_eq!(x.settings_json()["shot_window_s"], DEFAULT_SHOT_WINDOW_S);
         assert_eq!(x.settings_json()["update_check"], true);
+        assert_eq!(x.settings_json()["shot_without_knob"], false);
+        assert!(!x.with(|m, _| m.config().shot_without_knob));
         assert!(x.grinder_link().wifi.is_none(), "no link started");
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -55,7 +55,7 @@ fn flowing(grams: f64) -> Detail {
 fn away() -> Detail {
     Detail::keyed(
         "half_decent.away",
-        "not reached at startup; tried again at each knob press",
+        "not reached at startup; tried again at each shot",
     )
 }
 
@@ -284,16 +284,24 @@ async fn watch(
     link.status.watching(settling());
     // Readings must keep coming: other messages don't count.
     let mut silent_from = tokio::time::Instant::now() + SILENCE;
+    // Coffee is running, for the brew before this one if a new one starts.
+    let mut pouring = false;
     let ended = loop {
         let text = tokio::select! {
             next = brews.next() => {
                 let Some(next) = next else {
                     break false;
                 };
-                // Pressed again: a new brew.
+                // Pressed again, or ground again: a new brew. A shot still
+                // running is not its, so that one has to end first.
                 *brew = next;
-                send_tare(&mut ws).await?;
-                detector = Detector::after_tare().expecting(recipe_weight(link));
+                detector = if std::mem::take(&mut pouring) {
+                    Detector::untared()
+                } else {
+                    send_tare(&mut ws).await?;
+                    Detector::after_tare()
+                }
+                .expecting(recipe_weight(link));
                 link.status.watching(settling());
                 continue;
             }
@@ -322,7 +330,9 @@ async fn watch(
             Some(FromScale::Other) | None => continue,
         };
         silent_from = tokio::time::Instant::now() + SILENCE;
-        match detector.push(r) {
+        let progress = detector.push(r);
+        pouring = matches!(progress, Progress::Flowing { .. });
+        match progress {
             Progress::Settling => link.status.watching(settling()),
             Progress::Ready => link.status.watching(ready()),
             Progress::Flowing { grams } => link.status.watching(flowing(grams)),
@@ -354,7 +364,7 @@ mod tests {
     use super::*;
     use crate::integration::half_decent::shot::synth::{espresso, readings};
     use crate::integration::{Health, Status};
-    use crate::protocol::MachineConfig;
+    use crate::protocol::{GrindResult, MachineConfig};
     use crate::server::Server;
 
     #[test]
@@ -407,6 +417,8 @@ mod tests {
         late_s: AtomicU32,
         /// Pour at 1 g/s for 36 s rather than at 2 g/s for 18 s.
         slow: AtomicBool,
+        /// Hold the pour at 8 g.
+        pause: AtomicBool,
         /// The whole shot has been sent.
         poured: AtomicBool,
     }
@@ -415,6 +427,30 @@ mod tests {
     /// the firmware version, then readings: 150 g until a tare, 0 g after.
     /// Once `go` is set: an 18 s shot at 2 g/s all at once, then the cup's
     /// final weight.
+    #[tokio::test]
+    async fn a_grind_during_the_shot_does_not_get_the_rest_of_it() {
+        let (l, _, fake) = start().await;
+        l.server.with(|m, _| m.set_shot_without_knob(true));
+        let grind = || {
+            let result = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT": 36}"#).unwrap();
+            l.server.with(|m, now| m.on_grind_result(now, result));
+        };
+        let key = || l.status.snapshot().detail_key;
+        grind();
+        wait_for("the tare", || fake.tared.load(Ordering::SeqCst)).await;
+        // A slow shot: the scale could take its flow for a steady cup.
+        fake.slow.store(true, Ordering::SeqCst);
+        fake.pause.store(true, Ordering::SeqCst);
+        fake.go.store(true, Ordering::SeqCst);
+        wait_for("coffee", || key() == Some("half_decent.flowing")).await;
+        grind();
+        wait_for("the new brew", || key() == Some("half_decent.settling")).await;
+        fake.pause.store(false, Ordering::SeqCst);
+        wait_for("the end of the pour", || fake.poured.load(Ordering::SeqCst)).await;
+        wait_for("the next shot", || key() == Some("half_decent.ready")).await;
+        assert_eq!(l.status.snapshot().reports, 0);
+    }
+
     async fn fake_scale(listener: TcpListener, fake: Arc<Fake>) {
         loop {
             let (tcp, _) = listener.accept().await.unwrap();
@@ -463,6 +499,9 @@ mod tests {
                             cup + espresso(t + late, flow_s, rate)
                         });
                         for r in shot {
+                            while r.grams > 8.0 && fake.pause.load(Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
                             if ws.send(reading(r.ms, r.grams)).await.is_err() {
                                 return;
                             }

@@ -26,9 +26,9 @@ file is for agents changing the code.
   gets these checks through `route_layer`, so a new route needs nothing
   extra. `mod.rs` builds the server and its listeners. Around them:
   `settings.rs` holds the settings people change in the app (shot window,
-  grinder address, which restarts the E65/E80 link, update check) and is
-  the only writer of the settings file; `history.rs` records the shots
-  from the machine's events; `logbook.rs` keeps the last log lines for the
+  shot without the knob press, grinder address, which restarts the E65/E80
+  link, update check) and is the only writer of the settings file;
+  `history.rs` records the shots from the machine's events; `logbook.rs` keeps the last log lines for the
   app (a `tracing` layer next to the console output); `update_check.rs`
   looks for a newer release; `private_file.rs` writes the files only their
   owner may read (settings, history, pairing, transcript); `utc.rs` formats
@@ -188,8 +188,9 @@ The module docs there are the full spec; `la_marzocco/` is the worked example.
 
 - Report shots only through `Link::report`. It holds the rules every
   integration shares: a shot counts only while the grinder waits after a knob
-  press (on an E65/E80 GbS: after a Grind-by-Sync grind), and a missing
-  weight falls back to the recipe weight.
+  press (on an E65/E80 GbS, or an E64 WS set to shots without the knob
+  press: after a Grind-by-Sync grind), and a missing weight falls back to the
+  recipe weight.
 - Secrets are `Input::Password` fields. Passwords never go back out through
   the API or into logs. The other form values come back for editing
   (`GET /api/integrations/<id>/settings`, where `secrets_set` only names the

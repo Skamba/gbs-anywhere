@@ -524,18 +524,21 @@ impl Machine {
     /// one before: a result still shown would count for the new grind.
     pub(crate) fn on_grind_result(&mut self, now: Instant, result: GrindResult) {
         self.tick(now);
-        if self.config.shot_without_knob {
-            if let Phase::Running {
+        match self.phase {
+            // Also when the setting was turned off since that shot started.
+            Phase::Running {
                 since,
                 without_knob: true,
                 ..
-            } = self.phase
-            {
-                self.abort_shot(now, since, AbortCause::GrinderShotReplaced);
-            }
-            if let Phase::Finishing { unseen, .. } = self.phase {
+            } => self.abort_shot(now, since, AbortCause::GrinderShotReplaced),
+            Phase::Finishing {
+                unseen,
+                grind_forgotten_at,
+                ..
+            } if self.config.shot_without_knob || grind_forgotten_at.is_some() => {
                 self.finish(now, unseen);
             }
+            _ => {}
         }
         self.last_grind = Some(result.clone());
         self.push(now, MachineEvent::GrinderGrindFinished { result });
@@ -857,9 +860,7 @@ impl Machine {
 
     fn abort_shot(&mut self, now: Instant, since: Instant, cause: AbortCause) {
         let running = now.saturating_duration_since(since);
-        // The hold is for the E64 WS's polls. The newer grind of an E65/E80
-        // is already waiting for its shot, and an E64 WS whose knob was not
-        // pressed knows of no shot to skip.
+        // An E64 WS whose knob was not pressed knows of no shot to skip.
         let unknown = matches!(
             self.phase,
             Phase::Running {
@@ -867,6 +868,8 @@ impl Machine {
                 ..
             }
         );
+        // The hold is for the E64 WS's polls. The newer grind of an E65/E80
+        // is already waiting for its shot.
         let hold = if unknown || cause == AbortCause::GrinderShotReplaced {
             Duration::ZERO
         } else {
@@ -880,6 +883,10 @@ impl Machine {
             grind_forgotten_at: None,
         };
         self.push(now, MachineEvent::shot_aborted(cause, running));
+        if unknown {
+            // At once, or the poll that finds the time is up would show it.
+            self.finish(now, false);
+        }
     }
 
     fn push(&mut self, at: Instant, event: MachineEvent) {
@@ -1440,6 +1447,7 @@ mod tests {
                     accepted.push(time_ms);
                 }
             }
+            assert_ne!(g.brew_state(), BrewState::Aborted, "an abort was shown");
             t += POLL;
         }
         accepted
@@ -1634,5 +1642,57 @@ mod tests {
         assert_eq!(polled(&mut m, &mut g, t + S * 30, t + S * 40), [28_000]);
         grind(&mut m, t + S * 60);
         assert_eq!(m.phase(t + S * 60), Phase::Ready, "the next one needs it");
+
+        // A newer grind ends a shot that still waits, and a result still
+        // shown: neither is for that grind.
+        for reported in [false, true] {
+            let (mut m, _) = without_knob(t);
+            grind(&mut m, t);
+            m.set_shot_without_knob(false);
+            if reported {
+                m.report_shot(t + S * 30, shot(28)).unwrap();
+            }
+            grind(&mut m, t + S * 31);
+            assert_eq!(m.phase(t + S * 31), Phase::Ready, "{reported}");
+        }
+    }
+
+    #[test]
+    fn after_a_flush_a_shot_needs_one_knob_press() {
+        let t = Instant::now();
+        let (mut m, mut g) = without_knob(t);
+        m.start_shot(t).unwrap();
+        polled(&mut m, &mut g, t, t + S * 10);
+        m.report_shot(t + S * 10, shot(5)).unwrap();
+        assert!(polled(&mut m, &mut g, t + S * 10, t + S * 30).is_empty());
+        let t = t + S * 30;
+        grind(&mut m, t);
+        g.request_start();
+        m.on_start_request(t + S * 5, Some(9));
+        polled(&mut m, &mut g, t + S * 5, t + S * 35);
+        m.report_shot(t + S * 35, shot(28)).unwrap();
+        assert_eq!(polled(&mut m, &mut g, t + S * 35, t + S * 50), [28_000]);
+        // And none from then on.
+        let t = t + S * 50;
+        grind(&mut m, t);
+        polled(&mut m, &mut g, t, t + S * 30);
+        m.report_shot(t + S * 30, shot(30)).unwrap();
+        assert_eq!(polled(&mut m, &mut g, t + S * 30, t + S * 40), [30_000]);
+    }
+
+    #[test]
+    fn a_brew_job_does_not_depend_on_the_setting() {
+        let t = Instant::now();
+        let (mut m, _) = without_knob(t);
+        let result = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT":36}"#).unwrap();
+        assert!(m.on_brew_job(t, result, Some(28_000)));
+        assert!(matches!(
+            m.phase(t),
+            Phase::Running {
+                without_knob: false,
+                ..
+            }
+        ));
+        assert_eq!(m.mako(t).status, MachineStatus::ActiveServing);
     }
 }

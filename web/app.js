@@ -1079,12 +1079,15 @@
     }
     $("s2-error").hidden = f.sc !== "error";
     if (f.sc === "error") {
-      // No tip to raise the limit when the grinder's own ended the wait.
-      const timeout = f.cause === "shot_timed_out" && !(auto && win !== windowS());
+      const timeout = f.cause === "shot_timed_out";
+      // Raising the limit doesn't help when the grinder's own ended the wait.
+      const grinderLimit = auto && win !== windowS();
       $("s2-err-title").textContent = errorTitle(f);
       $("s2-err-info-btn").hidden = !timeout;
       $("s2-err-info-btn").setAttribute("aria-expanded", String(ui.errInfo));
       $("s2-err-info").hidden = !(timeout && ui.errInfo);
+      $("s2-err-raise").hidden = grinderLimit;
+      $("s2-err-limit").hidden = !grinderLimit;
     }
     $("s2-aborted").hidden = f.sc !== "aborted";
     if (f.sc === "aborted") $("s2-aborted").textContent = t(causeInfo(f.cause).text);
@@ -1850,7 +1853,7 @@
     $("set-window-row").hidden = false;
     renderWindow();
     renderFrom("set-window", "shot_window_s", (v) => (v === 0 ? t("settings.noLimit") : t("unit.minutes", { time: clock(v * 1000) })));
-    for (const s of onOff) s.render();
+    for (const render of onOff) render();
     // An E65/E80 starts the shot with the grind anyway.
     $("set-knob-row").hidden = wifiSetup();
     // The grinder's address, in the form on the grinder card. Use start
@@ -2129,7 +2132,7 @@
   }
 
   // Settings that are on or off, saved on the server like the ones above.
-  const onOff = [];
+  const onOff = [];   // what shows each one's value
   /** The buttons in `id` for the setting `key`. Returns what saves it: true,
    *  false, or null for the start setting; true once saved. */
   function onOffSetting(id, key) {
@@ -2160,10 +2163,10 @@
         if (S && S.settings && S.settings[key] !== on) save(on);
       });
     }
-    onOff.push({ render() {
+    onOff.push(() => {
       $(id + "-row").hidden = false;
       for (const b of buttons) b.setAttribute("aria-pressed", String((b.dataset.set === "on") === S.settings[key]));
-    } });
+    });
     return save;
   }
   onOffSetting("set-knob", "shot_without_knob");

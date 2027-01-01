@@ -41,6 +41,10 @@ its settings.
 
 ## How it works
 
+With **Shot without the knob press** turned on, an E64 WS works like an E65/E80
+GbS here: what happens at the knob press happens when the Grind-by-Sync grind
+ends.
+
 After the knob press (on an E65/E80 GbS: after the Grind-by-Sync grind)
 gbs-anywhere asks the cloud for new coffees every 3 s (the check interval,
 `--lm-poll-s`; lower reports sooner but sends more requests).
@@ -50,11 +54,11 @@ Without a scale reading it uses the recipe weight the grinder sent. The log
 says which.
 
 - **Only while the grinder waits for the shot,** after a knob press (on an
-  E65/E80 GbS, or an E64 WS with **Shot without the knob press** turned on:
-  after the Grind-by-Sync grind). Coffees made at other times are never
-  reported, and a coffee already in the log at a knob press never
+  E65/E80 GbS: after the Grind-by-Sync grind). Coffees made at other times
+  are never reported, and a coffee already in the log at a knob press never
   counts for it. One the machine uploads only after the next knob press
-  (the shot was typed in the app or timed out first) can still count for
+  (the shot was typed in the app, timed out or was replaced by a newer grind
+  first) can still count for
   that next one.
 - **Rather missed than wrong.** If the cloud can't be reached at the knob
   press, the first look that works counts as the first; a shot already

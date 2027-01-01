@@ -56,8 +56,9 @@
 //! `Link::report` applies the rules every integration must follow: a shot
 //! only counts while the grinder is waiting after a knob press (on an E65/E80
 //! GbS, and an E64 WS set to shots without the knob press: after a
-//! Grind-by-Sync grind), only for the brew it was measured in, and a missing weight falls back to the recipe weight the grinder sent. Keep vendor code free of those so all
-//! integrations behave the same.
+//! Grind-by-Sync grind), only for the brew it was measured in, and a missing
+//! weight falls back to the recipe weight the grinder sent. Keep vendor code
+//! free of those so all integrations behave the same.
 
 mod kind;
 mod manager;
@@ -145,8 +146,8 @@ pub(crate) struct Brew {
 pub(crate) enum ReportOutcome {
     /// Shown to the grinder with this weight (grams) and where it came from.
     Reported { grams: f64, source: String },
-    /// The grinder was not waiting: no knob press (or E65/E80 grind), or
-    /// this brew was already answered, aborted or timed out.
+    /// The grinder was not waiting: no knob press (or grind, where that
+    /// starts the brew), or this brew was already answered, aborted or timed out.
     NotWaiting,
     /// The brew is over and the grinder waits for a newer one, which this
     /// shot is not.
@@ -179,8 +180,8 @@ impl Link {
         self.waiting_brew() == Some(brew)
     }
 
-    /// The brews the grinder asks for (knob presses, or E65/E80
-    /// Grind-by-Sync grinds): first the one it is waiting on already, if
+    /// The brews the grinder asks for (knob presses, or Grind-by-Sync grinds
+    /// where those start the brew): first the one it is waiting on already, if
     /// any, then each new one.
     pub(crate) fn grinder_brews(&self) -> GrinderBrews {
         // Subscribed first, so a brew that starts in between is not missed.

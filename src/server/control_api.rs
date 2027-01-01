@@ -36,7 +36,7 @@
 //! | GET | `/api/events/stream` | the same, live, as server-sent events named by `kind`, each with its `seq` as the event `id`, none skipped; `Last-Event-ID` (or else `?after=N`) sends the missed ones still kept first, all of them for an `N` beyond the last event; numbers start over when the server restarts, so a client that follows across restarts compares `server.boot_id` in `/api/state` |
 //! | POST | `/api/shot/result[?shot_id=ID]` | `{"time_s":30,"weight_g":36}` (or `time_ms`) — ends the shot with these numbers (time up to 600 s, weight up to 5000 g); without a weight, the recipe's |
 //! | POST | `/api/shot/abort[?shot_id=ID]` | ends the shot as a user abort (grinder skips it) |
-//! | POST | `/api/shot/start` | starts a shot without a grinder request (an E64 WS sees a flush; an E65/E80 nothing) |
+//! | POST | `/api/shot/start` | starts a shot without a grinder request (an E64 WS sees a flush, and takes the next shot only after a knob press; an E65/E80 nothing) |
 //! | POST | `/api/machine` | patch the `ON`-state mako fields, e.g. `{"TANK_LEVEL":0}` |
 //! | POST | `/api/grinder/pairing` | `{"pairing_id":1234}` — the pairing ID an E65/E80 grinder shows, only while the link asks for it (see [below](#post-apigrinderpairing)) |
 //! | POST | `/api/grinder/accepted` | the person confirms they accepted gbs-anywhere on the grinder; empty body (see [below](#post-apigrinderaccepted)) |
@@ -68,7 +68,7 @@
 //! * `settings`: each setting, with
 //!   * its `source`, and the `start` value it goes back to;
 //!   * `shot_window_range`: the shot windows from `min_s` to `max_s` seconds, 30 and 3600, besides 0 for no limit;
-//!   * `shot_without_knob_window_s`: the shot window of a shot without the knob press, `shot_window_s` but at most 290;
+//!   * `shot_without_knob_window_s`: the shot window of a shot without the knob press, `shot_window_s` but at most 290 (also when that is 0);
 //!   * `persistent`: whether there is a settings file to keep them in.
 //! * `update`: the update check: the `latest` release found, whether it is newer (`available`), whether looking `failing`, whether a look is under way (`checking`), how long ago the last one ended (`checked_age_ms`, `null` before the first), whether `POST /api/update/check` would look now (`can_check`: on, none under way, the last a minute or more ago), and the releases page `url`.
 //! * `server`: `version`, `boot_id` (changes on every start, so an app can tell its event and log numbers start over) and `last_event_seq`; on this route also
@@ -109,7 +109,7 @@
 //! * `shots`: the last 200 shots the grinder asked for, newest first, each with
 //!   * `outcome`: how it ended, `succeeded`, `aborted`, `failed` or `discarded` (a newer grind replaced it before a result came in, as a purge before the dose on an E65/E80 GbS, or on an E64 WS with `shot_without_knob`; earlier builds saved these as `aborted`, and they stay so);
 //!   * `started_at` and `ended_at` (UTC, whole seconds; `ended_at` as the clock read when the shot ended, `started_at` counted back from it by the shot's length on a clock that does not jump);
-//!   * `running_ms`: how long it ran, from the grinder's request to its end, on that clock; for shots saved by earlier builds, `ended_at` less `started_at`;
+//!   * `running_ms`: how long it ran, from the grinder's request (without a knob press, from the grind) to its end, on that clock; for shots saved by earlier builds, `ended_at` less `started_at`;
 //!   * for each that succeeded, `time_ms` and `weight_g`, with `in_grinder_range` and `integration_id` as on `shot_reported` (`in_grinder_range` is `null` when the shot's window was not known, see `grinder.shot_range`; both are `null` on shots saved by earlier builds);
 //!   * `target_time_ms` and `target_weight_g` when the grinder said;
 //!   * for each other, `reason` and `cause` as on `shot_aborted` (or `shot_end_missed`: still open when the next one started).
