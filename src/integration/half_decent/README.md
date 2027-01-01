@@ -36,6 +36,10 @@ docker run -d --name gbs-anywhere --restart unless-stopped \
 
 ## How it works
 
+With **Shot without the knob press** turned on, an E64 WS works like an E65/E80
+GbS here: what happens at the knob press happens when the Grind-by-Sync grind
+ends.
+
 After the knob press (on an E65/E80 GbS: after the Grind-by-Sync grind),
 gbs-anywhere tares the scale, waits for a steady weight, then for the first
 drops. The shot ends when the weight stops rising; the time from the first
@@ -59,6 +63,10 @@ seconds later.
 - **Only while the grinder waits for the shot,** after a knob press (on an
   E65/E80 GbS: after the Grind-by-Sync grind). Weighing at other times is
   never reported.
+- **Wait for the report before you grind again.** A grind while the coffee
+  still runs is the one the grinder waits for from then on. The shot is then
+  usually not reported, and a slow one, or one that pauses just then, can be
+  reported in part for the new grind.
 - **Not tested with an E65/E80 GbS yet.**
 - **The scale still switches itself off.** A connected app keeps the scale
   awake, so gbs-anywhere only connects while the grinder waits for the

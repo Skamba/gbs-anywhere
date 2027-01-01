@@ -11,6 +11,13 @@ a minor release may change behaviour.
 - When the E64 WS was off or out of WiFi and never fetched a shot, the app
   says so in step 3 instead of "sent to the grinder". In the API,
   `shot_finished` has `missed_by_grinder`.
+- Experimental, E64 WS: **Shot without the knob press** under **Status →
+  Settings**. Each Grind-by-Sync grind then starts the shot by itself, so you
+  can leave the grinder's message to press the knob as it is. Off unless turned
+  on, and not tried on a real grinder yet; the
+  [README](https://github.com/Skamba/gbs-anywhere#pull-a-shot) says what to
+  know. In the API it is the setting `shot_without_knob`, and
+  `without_knob` on the shot and on `shot_started`.
 
 ### Changed
 

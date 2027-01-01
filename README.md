@@ -118,6 +118,29 @@ The grinder doesn't learn from every shot:
   measured.
 - Neither adjusts from an aborted shot.
 
+**Without the knob press (E64 WS, experimental):** turn on **Shot without the
+knob press** under **Status → Settings**, and each Grind-by-Sync grind starts
+the shot by itself, as on an E65/E80. Pull the shot and report it; there is no
+need to touch the knob. This has not been tried on a real grinder yet, so
+please [say how it went](https://github.com/Skamba/gbs-anywhere/issues). It is
+off unless you turn it on, and may still change.
+
+- **Check the grinder.** The app can't see whether the grinder counted the
+  shot: it says it was sent either way. After a shot that was clearly too fast
+  or too slow, the grinder should show a new grind setting. If it doesn't,
+  turn this off and press the knob as before.
+- Expect the grinder's message to press the knob to stay on its screen, also
+  after the shot. Pressing it during the shot is fine: it is still the same
+  shot, and the app's timer starts over. Pressing it after the shot asks for
+  another one; if you don't want that, tap **Abort shot**.
+- The grinder takes a shot only within 5 minutes of the grind. The app waits
+  for it as long as **Time to pull the shot** says, but at most 4:50. After
+  that the shot ends as a timeout, and the grinder keeps its setting.
+- The first shot reported after a grind counts for it, so don't report a
+  rinse. An integration reports the first coffee it sees.
+- If you grind again before the shot is reported, the shot counts for the
+  newer grind, as below.
+
 If you grind again on an E65/E80 before the shot is reported, the shot counts
 for the newer grind, and the History lists the earlier one as **Discarded**.
 The [App guide](https://github.com/Skamba/gbs-anywhere/wiki/App-guide) covers the rest of the app: aborting a shot,
@@ -176,9 +199,10 @@ port forwarding to it). Passwords are never sent back.
 ## Options
 
 Everything needed day to day can be set in the app: the grinder's address,
-the shot window, the update check and integrations. A value set there is
-saved in the settings file and wins over its flag; **Use start setting** goes
-back to the flag ([how settings work](https://github.com/Skamba/gbs-anywhere/wiki/App-guide#check-the-status-tab)).
+the shot window, the shot without the knob press (which has no flag), the
+update check and integrations. A value set there is saved in the settings file
+and wins over its flag; **Use start setting** goes back to the flag
+([how settings work](https://github.com/Skamba/gbs-anywhere/wiki/App-guide#check-the-status-tab)).
 
 Extra flags go after the image name (Docker), in `GBS_ANYWHERE_ARGS` in
 `/etc/default/gbs-anywhere` (Debian package) or after `--` (cargo).

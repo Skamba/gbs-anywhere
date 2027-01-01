@@ -1,5 +1,6 @@
 //! Settings people change in the app (`PUT /api/settings`): how long the
-//! machine waits for a shot, the address of an E65/E80 grinder, and whether
+//! machine waits for a shot, whether an E64 WS shot goes without the knob
+//! press (experimental), the address of an E65/E80 grinder, and whether
 //! to look for newer releases (see `update_check.rs`). A value
 //! changed in the app wins over its flag or environment variable from then
 //! on, because it is saved in the settings file (`--config`). Without a
@@ -20,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::integration::Settings;
+use crate::protocol::machine::window_without_knob;
 use crate::server::private_file::{make_private, save_private};
 use crate::server::wifi_grinder::grinder_address;
 use crate::server::{Server, WifiConfig, WifiGrinder};
@@ -142,6 +144,9 @@ pub(crate) struct AppSettings {
     /// Seconds the machine waits for a shot; 0 waits forever.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shot_window_s: Option<u32>,
+    /// Whether an E64 WS grind starts the shot, without the knob press.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) shot_without_knob: Option<bool>,
     /// The E65/E80 grinder's address; `Some(None)` when it was removed in
     /// the app over a start address (`""` in the API, `null` in the file).
     #[serde(
@@ -200,6 +205,8 @@ pub(crate) enum SettingSource {
 pub(crate) struct SettingsChange {
     /// `Some(None)` goes back to the start setting (`null`).
     pub(crate) shot_window_s: Option<Option<u32>>,
+    /// `Some(None)` goes back to the default (`null`).
+    pub(crate) shot_without_knob: Option<Option<bool>>,
     pub(crate) grinder_host: Option<HostChange>,
     /// `Some(None)` goes back to the start setting (`null`).
     pub(crate) update_check: Option<Option<bool>>,
@@ -254,6 +261,16 @@ impl SettingsChange {
                                      setting"
                                 )
                             })
+                    })?);
+                }
+                "shot_without_knob" => {
+                    // `null`: back to the default, off.
+                    change.shot_without_knob = Some(or_null(value, |v| {
+                        v.as_bool().ok_or_else(|| {
+                            "the shot without the knob press is true (on), false (off), or null \
+                             for the default"
+                                .to_owned()
+                        })
                     })?);
                 }
                 "grinder_host" => {
@@ -379,6 +396,9 @@ fn resolve<T>(app: Option<T>, start: Option<T>, default: T) -> (T, SettingSource
 struct Values {
     /// In whole seconds; 0 waits forever.
     shot_window_s: (u32, SettingSource),
+    /// Whether an E64 WS grind starts the shot, without the knob press. Off
+    /// unless set in the app: an experimental setting has no flag.
+    shot_without_knob: (bool, SettingSource),
     /// The E65/E80 grinder's address, if there is one.
     grinder_host: (Option<String>, SettingSource),
     /// Whether to look for newer releases; on unless set.
@@ -393,6 +413,7 @@ impl Values {
                 startup.shot_window_s.map(whole_seconds),
                 DEFAULT_SHOT_WINDOW_S,
             ),
+            shot_without_knob: resolve(app.shot_without_knob, None, false),
             grinder_host: resolve(
                 app.grinder_host.clone(),
                 startup.grinder_host.clone().map(Some),
@@ -408,7 +429,7 @@ impl Values {
     }
 
     /// Each value under its name in the API, with where it comes from.
-    fn entries(&self) -> [(&'static str, Value, SettingSource); 3] {
+    fn entries(&self) -> [(&'static str, Value, SettingSource); 4] {
         fn entry<T: Serialize>(
             key: &'static str,
             (v, from): &(T, SettingSource),
@@ -417,6 +438,7 @@ impl Values {
         }
         [
             entry("shot_window_s", &self.shot_window_s),
+            entry("shot_without_knob", &self.shot_without_knob),
             entry("grinder_host", &self.grinder_host),
             entry("update_check", &self.update_check),
         ]
@@ -457,6 +479,12 @@ const SHOT_WINDOW: Logged<u32> = Logged {
     name: "shot window",
     flag: "--shot-window-s",
     show: |secs| format!("{secs} s"),
+};
+
+const SHOT_WITHOUT_KNOB: Logged<bool> = Logged {
+    name: "E64 WS shot without the knob press (experimental)",
+    flag: "",
+    show: |on| if *on { "on" } else { "off" }.to_owned(),
 };
 
 const UPDATE_CHECK: Logged<bool> = Logged {
@@ -506,7 +534,8 @@ impl Live {
     fn json(&self) -> Value {
         let mut out = Map::new();
         let mut source = Map::new();
-        for (key, value, from) in Values::of(&self.startup, &self.app).entries() {
+        let values = Values::of(&self.startup, &self.app);
+        for (key, value, from) in values.entries() {
             out.insert(key.into(), value);
             source.insert(key.into(), json!(from));
         }
@@ -521,6 +550,13 @@ impl Live {
         out.insert(
             "shot_window_range".into(),
             json!({ "min_s": MIN_SHOT_WINDOW_S, "max_s": MAX_SHOT_WINDOW_S }),
+        );
+        // The shot window while a shot goes without the knob press.
+        out.insert(
+            "shot_without_knob_window_s".into(),
+            window_without_knob(window_limit(values.shot_window_s.0))
+                .as_secs()
+                .into(),
         );
         out.insert("persistent".into(), self.file.is_some().into());
         out.into()
@@ -556,6 +592,10 @@ impl Server {
         let start = Values::start(&live.startup);
         SHOT_WINDOW.app_over_flag(&now.shot_window_s, &start.shot_window_s);
         self.with(|m, _| m.set_shot_window(window_limit(now.shot_window_s.0)));
+        if now.shot_without_knob.0 {
+            tracing::info!("settings: {} is on", SHOT_WITHOUT_KNOB.name);
+        }
+        self.with(|m, _| m.set_shot_without_knob(now.shot_without_knob.0));
         UPDATE_CHECK.app_over_flag(&now.update_check, &start.update_check);
         self.set_update_check(now.update_check.0);
         if app_over_flag(&now.grinder_host, &start.grinder_host) {
@@ -602,6 +642,9 @@ impl Server {
         if let Some(secs) = change.shot_window_s {
             app.shot_window_s = secs;
         }
+        if let Some(on) = change.shot_without_knob {
+            app.shot_without_knob = on;
+        }
         if let Some(host) = change.grinder_host {
             app.grinder_host = match host {
                 HostChange::Reset => None,
@@ -646,6 +689,9 @@ impl Server {
         }
         if SHOT_WINDOW.changed(&old.shot_window_s, &new.shot_window_s) {
             self.with(|m, _| m.set_shot_window(window_limit(new.shot_window_s.0)));
+        }
+        if SHOT_WITHOUT_KNOB.changed(&old.shot_without_knob, &new.shot_without_knob) {
+            self.with(|m, _| m.set_shot_without_knob(new.shot_without_knob.0));
         }
         // (With no address left, the link's line below says it.)
         if old.grinder_host.1 == SettingSource::App
@@ -750,6 +796,11 @@ mod tests {
         assert_eq!(c.grinder_host, Some(HostChange::Set("192.168.1.30".into())));
         assert!(change(json!({ "grinder_host": 5 })).is_err());
         assert!(change(json!({ "grinder_host": "two words" })).is_err());
+        let c = change(json!({ "shot_without_knob": true })).unwrap();
+        assert_eq!(c.shot_without_knob, Some(Some(true)));
+        let c = change(json!({ "shot_without_knob": null })).unwrap();
+        assert_eq!(c.shot_without_knob, Some(None));
+        assert!(change(json!({ "shot_without_knob": 1 })).is_err());
         let c = change(json!({ "update_check": false })).unwrap();
         assert_eq!(c.update_check, Some(Some(false)));
         assert!(change(json!({ "update_check": 0 })).is_err());
@@ -960,7 +1011,12 @@ mod tests {
         assert_eq!(s["source"]["update_check"], "app");
         assert_eq!(
             s["start"],
-            json!({ "shot_window_s": 150, "grinder_host": null, "update_check": false })
+            json!({
+                "shot_window_s": 150,
+                "shot_without_knob": false,
+                "grinder_host": null,
+                "update_check": false,
+            })
         );
 
         let s = x.change_settings(both(Value::Null, Value::Null)).unwrap();
@@ -1105,18 +1161,67 @@ mod tests {
             x.settings_json(),
             json!({
                 "shot_window_s": 150,
+                "shot_without_knob": false,
                 "grinder_host": null,
                 "update_check": false,
                 "source": {
                     "shot_window_s": "command_line",
+                    "shot_without_knob": "default",
                     "grinder_host": "default",
                     "update_check": "app",
                 },
-                "start": { "shot_window_s": 150, "grinder_host": null, "update_check": true },
+                "start": {
+                    "shot_window_s": 150,
+                    "shot_without_knob": false,
+                    "grinder_host": null,
+                    "update_check": true,
+                },
                 "shot_window_range": { "min_s": MIN_SHOT_WINDOW_S, "max_s": MAX_SHOT_WINDOW_S },
+                "shot_without_knob_window_s": 150,
                 "persistent": false,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_shot_without_the_knob_press_is_opt_in_and_saved() {
+        let dir = temp_dir("without-knob");
+        let path = dir.join("settings.json");
+        // As the version before this setting wrote it.
+        std::fs::write(&path, r#"{"settings":{"shot_window_s":600}}"#).unwrap();
+        let on = |x: &Server| x.with(|m, _| m.config().shot_without_knob);
+        let x = Server::new(MachineConfig::default());
+        x.start_settings(Startup::default(), Some(SettingsFile::open(&path).unwrap()))
+            .unwrap();
+        let s = x.settings_json();
+        assert_eq!((&s["shot_without_knob"], on(&x)), (&json!(false), false));
+        assert_eq!(s["shot_window_s"], 600);
+        assert_eq!(
+            s["shot_without_knob_window_s"], 290,
+            "no longer than the grinder takes a shot for the grind"
+        );
+
+        let s = x
+            .change_settings(change(json!({ "shot_without_knob": true })).unwrap())
+            .unwrap();
+        assert_eq!(s["shot_without_knob"], true);
+        assert_eq!(s["source"]["shot_without_knob"], "app");
+        assert!(on(&x), "the machine uses it");
+
+        // Kept over a restart, and off again with `null`.
+        let y = Server::new(MachineConfig::default());
+        y.start_settings(Startup::default(), Some(SettingsFile::open(&path).unwrap()))
+            .unwrap();
+        assert!(on(&y));
+        let s = y
+            .change_settings(change(json!({ "shot_without_knob": null })).unwrap())
+            .unwrap();
+        assert_eq!(s["shot_without_knob"], false);
+        assert_eq!(s["source"]["shot_without_knob"], "default");
+        assert!(!on(&y));
+        let text: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(text["settings"], json!({ "shot_window_s": 600 }));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -1144,12 +1249,15 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let e = x.change_settings(SettingsChange {
             shot_window_s: Some(Some(90)),
+            shot_without_knob: Some(Some(true)),
             grinder_host: Some(HostChange::Set("127.0.0.1:9".into())),
             update_check: Some(Some(false)),
         });
         assert!(matches!(e, Err(SettingsError::Save(_))), "{e:?}");
         assert_eq!(x.settings_json()["shot_window_s"], DEFAULT_SHOT_WINDOW_S);
         assert_eq!(x.settings_json()["update_check"], true);
+        assert_eq!(x.settings_json()["shot_without_knob"], false);
+        assert!(!x.with(|m, _| m.config().shot_without_knob));
         assert!(x.grinder_link().wifi.is_none(), "no link started");
         let _ = std::fs::remove_dir_all(dir);
     }

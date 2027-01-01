@@ -166,7 +166,8 @@ impl Integrations {
         let task = spawn(server, integration, status.clone());
         tracing::info!(
             "{}: enabled, shots are reported automatically after a knob press (on an \
-             E65/E80 GbS: after a Grind-by-Sync grind)",
+             E65/E80 GbS, or an E64 WS set to shots without the knob press: after a \
+             Grind-by-Sync grind)",
             kind.title
         );
         entries.push(Entry {

@@ -3,8 +3,9 @@
 //! settings file, or in memory without one.
 //!
 //! A shot counts from the grinder's request (the E64 WS's knob press, an
-//! E65/E80 brew job) to its end: a reported result, or an abort. A shot
-//! started by hand (a flush) is left out.
+//! E65/E80 brew job) to its end: a reported result, or an abort. One without
+//! the knob press counts from the grind, until the knob is pressed after all.
+//! A shot started by hand (a flush) is left out.
 
 use std::collections::VecDeque;
 use std::io::Read;
@@ -369,6 +370,8 @@ struct Open {
     /// When it started, on the machine's clock, which a clock step does not
     /// move.
     since: Instant,
+    /// It started with an E64 WS's grind, and the knob was not pressed yet.
+    without_knob: bool,
     target: Target,
 }
 
@@ -387,7 +390,7 @@ enum End {
 }
 
 /// Turns the machine's events into shots.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Recorder {
     /// The grind since the last shot started.
     grind: Option<Target>,
@@ -416,8 +419,17 @@ impl Recorder {
                 self.grind.get_or_insert_default().time_ms = Some(*ms);
                 None
             }
+            // The knob pressed after all: the machine times the same shot
+            // from here.
+            MachineEvent::GrinderShotRequested { .. } => {
+                if let Some(open) = self.open.as_mut().filter(|o| o.without_knob) {
+                    (open.since, open.without_knob) = (at, false);
+                }
+                None
+            }
             MachineEvent::ShotStarted {
                 requested_by_grinder,
+                without_knob,
                 ..
             } => {
                 // Ended when this one started, which can be hours later.
@@ -427,6 +439,7 @@ impl Recorder {
                 });
                 self.open = requested_by_grinder.then(|| Open {
                     since: at,
+                    without_knob: *without_knob,
                     target: self.grind.take().unwrap_or_default(),
                 });
                 missed
@@ -449,7 +462,7 @@ impl Recorder {
                 let open = self.open.take()?;
                 Some(shot(&open, at, wall, End::Aborted(*cause)))
             }
-            MachineEvent::GrinderShotRequested { .. } | MachineEvent::ShotFinished { .. } => None,
+            MachineEvent::ShotFinished { .. } => None,
         }
     }
 }
@@ -576,6 +589,7 @@ mod tests {
     fn open() -> Open {
         Open {
             since: at(0),
+            without_knob: false,
             target: Target::default(),
         }
     }
@@ -603,6 +617,7 @@ mod tests {
     fn started(by_grinder: bool) -> MachineEvent {
         MachineEvent::ShotStarted {
             requested_by_grinder: by_grinder,
+            without_knob: false,
             human_action: "",
         }
     }
@@ -694,6 +709,31 @@ mod tests {
         let shot = r.feed(&timeout, at(380)).unwrap();
         assert_eq!(shot.outcome, ShotOutcome::Failed);
         assert_eq!(shot.target_weight_g, None);
+    }
+
+    #[test]
+    fn a_knob_press_after_all_times_the_shot_from_there() {
+        let mut r = Recorder::default();
+        let result = grind(36.0);
+        let started = MachineEvent::ShotStarted {
+            requested_by_grinder: true,
+            without_knob: true,
+            human_action: "",
+        };
+        r.feed(&MachineEvent::GrinderGrindFinished { result }, at(0));
+        r.feed(&started, at(0));
+        let mut pressed = r.clone();
+        let shot = r.feed(&reported(28_000, 36.0), at(40)).unwrap();
+        assert_eq!(shot.running_ms, Some(40_000), "from the grind");
+
+        let press = MachineEvent::GrinderShotRequested {
+            script_id: Some(9),
+            target_time_ms: None,
+        };
+        assert!(pressed.feed(&press, at(170)).is_none());
+        let shot = pressed.feed(&reported(28_000, 36.0), at(200)).unwrap();
+        assert_eq!(shot.running_ms, Some(30_000), "from the press");
+        assert_eq!(shot.target_weight_g, Some(36.0));
     }
 
     #[test]

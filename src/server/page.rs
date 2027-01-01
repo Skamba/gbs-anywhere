@@ -421,6 +421,7 @@ mod tests {
             Phase::Running {
                 since: Instant::now(),
                 requested_by_grinder: true,
+                without_knob: false,
             },
             Phase::Finishing {
                 until: Instant::now(),
@@ -430,6 +431,7 @@ mod tests {
                 },
                 aborted: false,
                 unseen: false,
+                grind_forgotten_at: None,
             },
         ];
         for phase in all {
@@ -472,6 +474,7 @@ mod tests {
             },
             MachineEvent::ShotStarted {
                 requested_by_grinder: true,
+                without_knob: false,
                 human_action: "",
             },
             MachineEvent::ShotReported {

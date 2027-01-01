@@ -3,10 +3,10 @@
 //!
 //! The scale (firmware 3.0 or newer, WiFi turned on) serves its readings on
 //! a WebSocket at `ws://<scale>/snapshot`: `{"grams":25.66,"ms":12345}`,
-//! where `ms` is the scale's own clock. After each knob press (on an E65/E80
-//! GbS: each Grind-by-Sync grind) this integration connects, asks for 10
-//! readings a second and watches for the shot: from the first drops in the
-//! cup to the flow stopping, with the weight in the cup. Then it lets go,
+//! where `ms` is the scale's own clock. After each knob press (where the grind
+//! starts the shot: each Grind-by-Sync grind) this integration connects,
+//! asks for 10 readings a second and watches for the shot: from the first
+//! drops in the cup to the flow stopping, with the weight in the cup. Then it lets go,
 //! because a connected app keeps the scale from switching itself off. It
 //! tares the scale at that moment, so the display counts the coffee from zero; nothing else on the scale is
 //! changed. Up to four apps can read the scale at once, so the Decent app

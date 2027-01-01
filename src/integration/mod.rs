@@ -55,9 +55,10 @@
 //!
 //! `Link::report` applies the rules every integration must follow: a shot
 //! only counts while the grinder is waiting after a knob press (on an E65/E80
-//! GbS: after a Grind-by-Sync grind), only for the brew it was measured in,
-//! and a missing weight falls back to the recipe weight the grinder sent. Keep vendor code free of those so all
-//! integrations behave the same.
+//! GbS, and an E64 WS set to shots without the knob press: after a
+//! Grind-by-Sync grind), only for the brew it was measured in, and a missing
+//! weight falls back to the recipe weight the grinder sent. Keep vendor code
+//! free of those so all integrations behave the same.
 
 mod kind;
 mod manager;
@@ -129,13 +130,15 @@ pub(crate) struct Link {
 }
 
 /// One brew the grinder asked for (a knob press, or an E65/E80
-/// Grind-by-Sync grind), named by the moment it started. An integration
+/// Grind-by-Sync grind; on an E64 WS set to shots without the knob press,
+/// its grind), named by the number of its `ShotStarted`. An integration
 /// measures and reports against it, so a shot is only ever reported for the
 /// brew it was measured in, never for the next one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Brew {
-    /// `Phase::Running.since`, which is also the `at` of its `ShotStarted`.
-    started: Instant,
+    /// [`Machine::shot_start_seq`], the `seq` of its `ShotStarted`. Not its
+    /// start time: a knob press during the shot starts that over.
+    seq: u64,
 }
 
 /// What happened to a reported shot.
@@ -143,8 +146,8 @@ pub(crate) struct Brew {
 pub(crate) enum ReportOutcome {
     /// Shown to the grinder with this weight (grams) and where it came from.
     Reported { grams: f64, source: String },
-    /// The grinder was not waiting: no knob press (or E65/E80 grind), or
-    /// this brew was already answered, aborted or timed out.
+    /// The grinder was not waiting: no knob press (or grind, where that
+    /// starts the brew), or this brew was already answered, aborted or timed out.
     NotWaiting,
     /// The brew is over and the grinder waits for a newer one, which this
     /// shot is not.
@@ -157,9 +160,11 @@ pub(crate) enum ReportOutcome {
 fn waiting_brew(m: &mut Machine, now: Instant) -> Option<Brew> {
     match m.phase(now) {
         Phase::Running {
-            since,
             requested_by_grinder: true,
-        } => Some(Brew { started: since }),
+            ..
+        } => Some(Brew {
+            seq: m.shot_start_seq,
+        }),
         _ => None,
     }
 }
@@ -175,8 +180,8 @@ impl Link {
         self.waiting_brew() == Some(brew)
     }
 
-    /// The brews the grinder asks for (knob presses, or E65/E80
-    /// Grind-by-Sync grinds): first the one it is waiting on already, if
+    /// The brews the grinder asks for (knob presses, or Grind-by-Sync grinds
+    /// where those start the brew): first the one it is waiting on already, if
     /// any, then each new one.
     pub(crate) fn grinder_brews(&self) -> GrinderBrews {
         // Subscribed first, so a brew that starts in between is not missed.
@@ -231,7 +236,8 @@ impl Link {
             }
             ReportOutcome::NotWaiting => tracing::info!(
                 "{title}: {secs:.1} s shot seen but grinder not waiting (press the knob after \
-                 grinding; an E65/E80 waits after a Grind-by-Sync grind)"
+                 grinding; an E65/E80 waits after a Grind-by-Sync grind, and so does an E64 WS \
+                 set to shots without the knob press)"
             ),
             ReportOutcome::BrewOver => tracing::info!(
                 "{title}: {secs:.1} s shot belongs to a brew that is over, not reported for the \
@@ -268,14 +274,14 @@ impl GrinderBrews {
         loop {
             let brew = match self.events.recv().await {
                 Ok(EventRecord {
-                    at,
+                    seq,
                     event:
                         MachineEvent::ShotStarted {
                             requested_by_grinder: true,
                             ..
                         },
                     ..
-                }) => Brew { started: at },
+                }) => Brew { seq },
                 Ok(_) => continue,
                 // Missed some: the brew waiting now, if any, is the one.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -648,9 +654,7 @@ mod tests {
     fn report_only_counts_while_the_grinder_waits() {
         let l = link();
         let t = Duration::from_millis(25_100);
-        let none = Brew {
-            started: Instant::now(),
-        };
+        let none = Brew { seq: 0 };
         assert_eq!(
             l.report(none, t, Some((38.1, "scale".into()))),
             ReportOutcome::NotWaiting
@@ -772,6 +776,24 @@ mod tests {
         // `late` saw the second brew end: it skips to the third.
         assert_eq!(next_soon(&mut late).await, Some(third));
         assert_eq!(next_soon(&mut late).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_shot_without_the_knob_press_is_one_brew() {
+        let l = link();
+        l.server.with(|m, _| m.set_shot_without_knob(true));
+        let mut brews = l.grinder_brews();
+        let grind = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT": 38}"#).unwrap();
+        l.server.with(|m, now| m.on_grind_result(now, grind));
+        let brew = next_soon(&mut brews).await.expect("the grind starts it");
+        // The knob pressed after all: still the brew being measured.
+        l.server.with(|m, now| m.on_start_request(now, Some(9)));
+        assert_eq!(next_soon(&mut brews).await, None);
+        assert!(l.waits_for(brew));
+        assert!(matches!(
+            l.report(brew, Duration::from_secs(25), None),
+            ReportOutcome::Reported { .. }
+        ));
     }
 
     #[test]
