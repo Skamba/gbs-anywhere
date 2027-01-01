@@ -522,7 +522,8 @@ impl Machine {
     /// `POST /api/v2/brewratio` from the grinder. With
     /// [`MachineConfig::shot_without_knob`] it starts the shot. One before it
     /// without the knob press ends, whatever the setting is now: its result
-    /// would count for the new grind.
+    /// would count for the new grind. With the setting on, so does any result
+    /// still shown.
     pub(crate) fn on_grind_result(&mut self, now: Instant, result: GrindResult) {
         self.tick(now);
         match self.phase {
