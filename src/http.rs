@@ -10,7 +10,10 @@ use std::sync::Once;
 pub(crate) fn builder() -> reqwest::ClientBuilder {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
+        // rustls deprecates `ring` for having no post-quantum key exchange; it
+        // stays because the alternative, aws-lc-rs, is harder to build.
         // Fails only when a provider is already installed, which is fine.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
     #[allow(clippy::disallowed_methods)]
