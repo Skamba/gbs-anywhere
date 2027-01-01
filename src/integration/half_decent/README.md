@@ -57,8 +57,8 @@ seconds later.
   Grind-by-Sync grind ends), so its display counts the coffee from zero.
   Put the cup on before then. Avoid taring during the shot.
 - **Only while the grinder waits for the shot,** after a knob press (on an
-  E65/E80 GbS: after the Grind-by-Sync grind). Weighing at other times is
-  never reported.
+  E65/E80 GbS, or an E64 WS with **Shot without the knob press** turned on:
+  after the Grind-by-Sync grind). Weighing at other times is never reported.
 - **Not tested with an E65/E80 GbS yet.**
 - **The scale still switches itself off.** A connected app keeps the scale
   awake, so gbs-anywhere only connects while the grinder waits for the

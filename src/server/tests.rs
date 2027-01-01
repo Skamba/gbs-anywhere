@@ -242,6 +242,55 @@ async fn grinder_accepts_a_shot_entered_in_the_app() {
 }
 
 #[tokio::test]
+async fn grinder_accepts_a_shot_without_the_knob_press_when_set() {
+    let (base, x) = start_server().await;
+    x.start_settings(Startup::default(), None).unwrap();
+    x.record_history(None);
+    let mut grinder = Grinder::new(&base);
+    grinder.poll().await;
+    let (code, settings) = call(
+        reqwest::Method::PUT,
+        format!("{base}/api/settings"),
+        Some(json!({ "shot_without_knob": true })),
+    )
+    .await;
+    assert_eq!((code, &settings["shot_without_knob"]), (200, &json!(true)));
+
+    // The grind starts the shot; the grinder sees the machine stay ready.
+    let recipe = json!({ "SYNC_BEVERAGE_WEIGHT": 36.0 });
+    grinder.post(PATH_BREWRATIO, recipe).await;
+    assert_eq!(grinder.poll().await.status, MachineStatus::On);
+    let state: Value = grinder.get("/api/state").await;
+    assert_eq!(state["shot"]["phase"], "running");
+    assert_eq!(state["shot"]["requested_by_grinder"], true);
+    assert_eq!(state["shot"]["without_knob"], true);
+    assert_eq!(state["grinder"]["shot_range"]["min_ms"], 10_000);
+
+    let id = state["shot"]["id"].as_str().unwrap();
+    let (code, _) = call(
+        reqwest::Method::POST,
+        format!("{base}/api/shot/result?shot_id={id}"),
+        Some(json!({ "time_s": 30 })),
+    )
+    .await;
+    assert_eq!(code, 200);
+    for _ in 0..40 {
+        if grinder.poll().await.status == MachineStatus::On {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(grinder.accepted, Some(30_000));
+    let events: Value = grinder.get("/api/events?after=0").await;
+    assert_eq!(events[1]["kind"], "shot_started");
+    assert_eq!(events[1]["without_knob"], true);
+    wait_for("the shot in the history", || x.history().list().len() == 1).await;
+    let (_, history) = call(reqwest::Method::GET, format!("{base}/api/history"), None).await;
+    assert_eq!(history["shots"][0]["outcome"], "succeeded");
+    assert_eq!(history["shots"][0]["target_weight_g"], 36.0);
+}
+
+#[tokio::test]
 async fn a_result_waits_for_the_grinder_to_poll_again() {
     let base = start().await;
     let mut grinder = Grinder::new(&base);
@@ -805,7 +854,12 @@ async fn settings_change_in_the_app_and_are_saved() {
     assert_eq!(settings["grinder_host"], Value::Null);
     assert_eq!(
         settings["source"],
-        json!({ "shot_window_s": "default", "grinder_host": "default", "update_check": "default" })
+        json!({
+            "shot_window_s": "default",
+            "shot_without_knob": "default",
+            "grinder_host": "default",
+            "update_check": "default",
+        })
     );
     assert_eq!(settings["persistent"], true);
     assert_eq!(settings["update_check"], true, "on unless turned off");
@@ -847,6 +901,7 @@ async fn settings_change_in_the_app_and_are_saved() {
         json!({ "grinder_host": "a".repeat(300) }),
         json!({ "grinder_host": "1.2.3.256" }),
         json!({ "update_check": "off" }),
+        json!({ "shot_without_knob": "on" }),
         json!({ "nope": 1 }),
     ] {
         let (code, body) = put(bad.clone()).await;
@@ -899,7 +954,12 @@ async fn settings_change_in_the_app_and_are_saved() {
     assert_eq!(code, 200);
     assert_eq!(
         settings["source"],
-        json!({ "shot_window_s": "default", "grinder_host": "default", "update_check": "default" })
+        json!({
+            "shot_window_s": "default",
+            "shot_without_knob": "default",
+            "grinder_host": "default",
+            "update_check": "default",
+        })
     );
     assert_eq!(settings["shot_window_s"], 180);
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

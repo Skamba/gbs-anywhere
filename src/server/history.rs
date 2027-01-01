@@ -603,6 +603,7 @@ mod tests {
     fn started(by_grinder: bool) -> MachineEvent {
         MachineEvent::ShotStarted {
             requested_by_grinder: by_grinder,
+            without_knob: false,
             human_action: "",
         }
     }

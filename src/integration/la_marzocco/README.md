@@ -50,8 +50,9 @@ Without a scale reading it uses the recipe weight the grinder sent. The log
 says which.
 
 - **Only while the grinder waits for the shot,** after a knob press (on an
-  E65/E80 GbS: after the Grind-by-Sync grind). Coffees made at other times
-  are never reported, and a coffee already in the log at a knob press never
+  E65/E80 GbS, or an E64 WS with **Shot without the knob press** turned on:
+  after the Grind-by-Sync grind). Coffees made at other times are never
+  reported, and a coffee already in the log at a knob press never
   counts for it. One the machine uploads only after the next knob press
   (the shot was typed in the app or timed out first) can still count for
   that next one.

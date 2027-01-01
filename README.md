@@ -118,6 +118,24 @@ The grinder doesn't learn from every shot:
   measured.
 - Neither adjusts from an aborted shot.
 
+**Without the knob press (E64 WS, experimental):** turn on **Shot without the
+knob press** under **Status → Settings**, and each grind starts the shot by
+itself, as on an E65/E80. Pull the shot and report it; the knob can stay as it
+is. This has not been tried on a real grinder yet, so please
+[say how it went](https://github.com/Skamba/gbs-anywhere/issues). It is off
+unless you turn it on, and may still change.
+
+- The grinder takes a shot only within 5 minutes of the grind. The app waits
+  for it as long as **Time to pull the shot** says, but at most 4:50.
+- Its message to press the knob stays on the screen, also after the shot.
+  Pressing it during the shot is fine: it is still the same shot, timed from
+  the press. Pressing it after the shot asks for another one; if you don't
+  want that, tap **Abort shot**.
+- Report the shot you ground for, not a rinse: the next shot reported after a
+  grind counts for it.
+- If you grind again before the shot is reported, the shot counts for the newer
+  grind, as below.
+
 If you grind again on an E65/E80 before the shot is reported, the shot counts
 for the newer grind, and the History lists the earlier one as **Discarded**.
 The [App guide](https://github.com/Skamba/gbs-anywhere/wiki/App-guide) covers the rest of the app: aborting a shot,
@@ -176,7 +194,8 @@ port forwarding to it). Passwords are never sent back.
 ## Options
 
 Everything needed day to day can be set in the app: the grinder's address,
-the shot window, the update check and integrations. A value set there is
+the shot window, the shot without the knob press, the update check and
+integrations. A value set there is
 saved in the settings file and wins over its flag; **Use start setting** goes
 back to the flag ([how settings work](https://github.com/Skamba/gbs-anywhere/wiki/App-guide#check-the-status-tab)).
 

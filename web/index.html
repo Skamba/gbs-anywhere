@@ -111,7 +111,7 @@
             <span class="left-pill" id="s2-left" hidden></span>
           </div>
           <p role="note" class="run-note" id="s2-info" hidden></p>
-          <p class="meta" id="s2-flush" hidden></p>
+          <p class="meta" id="s2-note" hidden></p>
           <p class="hint warn" id="s2-missed" role="status" hidden></p>
           <div class="stack-8" id="s2-auto">
             <div class="tiles">
@@ -278,12 +278,24 @@
         <p class="hint" id="set-window-msg" role="status"></p>
         <div class="set-from" id="set-window-from" hidden><span id="set-window-from-text" tabindex="-1"></span><button type="button" class="link-btn" id="set-window-reset" aria-describedby="set-window-name" data-i18n="settings.useStart" hidden>Use start setting</button></div>
       </div>
+      <!-- Experimental, E64 WS only: no start setting to go back to. -->
+      <div class="set-block" id="set-knob-row" hidden>
+        <div class="set-row wrap">
+          <span class="set-text"><span class="set-name" id="knob-name" data-i18n="settings.noKnob">Shot without the knob press</span><span class="set-sub" id="knob-sub" data-i18n="settings.noKnobSub">experimental, E64 WS only</span></span>
+          <span class="seg two" role="group" aria-labelledby="knob-name" aria-describedby="knob-sub knob-hint" id="set-knob">
+            <button type="button" data-set="on" aria-pressed="false" data-i18n="settings.on">On</button>
+            <button type="button" data-set="off" aria-pressed="true" data-i18n="settings.off">Off</button>
+          </span>
+        </div>
+        <p class="hint" id="knob-hint" data-i18n="settings.noKnobHint">Pull the shot right after the grind. Leave the grinder’s message to press the knob as it is, also after the shot. The grinder only takes a shot within 5 minutes of the grind. Not tried on a real grinder yet.</p>
+        <p class="hint warn" id="set-knob-error" role="alert" hidden></p>
+      </div>
       <div class="set-block" id="set-update-row" hidden>
         <div class="set-row wrap">
           <span class="set-text"><span class="set-name" id="update-name" data-i18n="settings.update">Update check</span><span class="set-sub" data-i18n="settings.updateSub">asks GitHub once a day</span></span>
           <span class="seg two" role="group" aria-labelledby="update-name" id="set-update">
-            <button type="button" data-update="on" aria-pressed="true" data-i18n="settings.on">On</button>
-            <button type="button" data-update="off" aria-pressed="false" data-i18n="settings.off">Off</button>
+            <button type="button" data-set="on" aria-pressed="true" data-i18n="settings.on">On</button>
+            <button type="button" data-set="off" aria-pressed="false" data-i18n="settings.off">Off</button>
           </span>
         </div>
         <div class="set-from" id="set-update-from" hidden><span id="set-update-from-text" tabindex="-1"></span><button type="button" class="link-btn" id="set-update-reset" aria-describedby="update-name" data-i18n="settings.useStart" hidden>Use start setting</button></div>

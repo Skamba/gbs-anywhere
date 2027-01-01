@@ -20,7 +20,7 @@
 //! | GET | `/icons/<name>` | an icon from `--icons`, e.g. `la_marzocco.svg` (404 otherwise) |
 //! | GET | `/favicon.ico`, `/apple-touch-icon*.png` | 404, so browsers asking for icons don't count as the grinder |
 //! | GET | `/api/state` | everything, by group (see [below](#get-apistate)) |
-//! | PUT | `/api/settings` | `{"shot_window_s":120,"grinder_host":"192.168.1.30","update_check":false}` (any of them) — changes and saves them (see [below](#put-apisettings)) |
+//! | PUT | `/api/settings` | `{"shot_window_s":120,"shot_without_knob":true,"grinder_host":"192.168.1.30","update_check":false}` (any of them) — changes and saves them (see [below](#put-apisettings)) |
 //! | POST | `/api/update/check` | look for a newer release now (the app asks when the Status tab opens and on Check now; turning `update_check` on asks too); ignored while the check is off, one is under way, or the last was under a minute ago. Replies with `update` as in `/api/state` |
 //! | GET | `/api/integrations/kinds` | the integrations the app can add: title, icon, setup form; whether additions are saved |
 //! | POST | `/api/integrations` | `{"kind":"la_marzocco","settings":{...}}` — adds and starts one; at most 16 (409 `integration_limit_reached`), each value at most 1024 characters |
@@ -53,11 +53,11 @@
 //!
 //! Everything, by group:
 //!
-//! * `shot`: its `phase` (`ready`, `running`, `finishing`); while running, `id` (unique across restarts), `requested_by_grinder` and `phase_age_ms` (how long it has run); while finishing, `result` and `aborted`; and the `last` result.
+//! * `shot`: its `phase` (`ready`, `running`, `finishing`); while running, `id` (unique across restarts), `requested_by_grinder`, `without_knob` (it started with an E64 WS's grind and the knob was not pressed, see `shot_without_knob`) and `phase_age_ms` (how long it has run, from the knob press once there is one); while finishing, `result` and `aborted`; and the `last` result.
 //! * `grinder`: the link: `peer`, `polls`, `requests`, `last_poll_age_ms`, and `wifi` for an E65/E80 (see `grinder.wifi` below).
 //! * `grinder.last_grind`: `target_weight_g`, `filter`, `raw`.
 //! * `grinder.grind_blocked`: `cause`, e.g. `machine_tank_empty`, and `grinder_message`, what the grinder shows, in English.
-//! * `grinder.shot_range`: the shot times the grinder adjusts from for its current or last request, over `min_ms` and up to `max_ms`, as `in_grinder_range` checks them: 10 000 and 80 000 after an E64 WS knob press, 15 000 below (but at least 10 000) and 15 000 above the target time (but at most 65 535) after an E65/E80 brew job; `null` before the grinder's first request and after a brew job without a target time.
+//! * `grinder.shot_range`: the shot times the grinder adjusts from for its current or last request, over `min_ms` and up to `max_ms`, as `in_grinder_range` checks them: 10 000 and 80 000 after an E64 WS knob press (or its grind, with `shot_without_knob`), 15 000 below (but at least 10 000) and 15 000 above the target time (but at most 65 535) after an E65/E80 brew job; `null` before the grinder's first request and after a brew job without a target time.
 //! * `machine`: the current `mako` reply, the `overrides`, and its `config` (`shot_window_s`, 0 for no limit, `finishing_hold_s`, …).
 //! * `integrations`: each with
 //!   * its `id` (e.g. `la_marzocco`, `la_marzocco-2`, as `integration_id` names it on `shot_reported`), `kind`, `title` and `subject` (what it watches once known, e.g. a machine's serial number and model; else empty);
@@ -68,6 +68,7 @@
 //! * `settings`: each setting, with
 //!   * its `source`, and the `start` value it goes back to;
 //!   * `shot_window_range`: the shot windows from `min_s` to `max_s` seconds, 30 and 3600, besides 0 for no limit;
+//!   * `shot_without_knob_window_s`: the shot window of a shot without the knob press, `shot_window_s` but at most 290;
 //!   * `persistent`: whether there is a settings file to keep them in.
 //! * `update`: the update check: the `latest` release found, whether it is newer (`available`), whether looking `failing`, whether a look is under way (`checking`), how long ago the last one ended (`checked_age_ms`, `null` before the first), whether `POST /api/update/check` would look now (`can_check`: on, none under way, the last a minute or more ago), and the releases page `url`.
 //! * `server`: `version`, `boot_id` (changes on every start, so an app can tell its event and log numbers start over) and `last_event_seq`; on this route also
@@ -97,7 +98,8 @@
 //!
 //! ## PUT /api/settings
 //!
-//! * Any of `shot_window_s`, `grinder_host` and `update_check`: changes and saves them; they win over flags from then on.
+//! * Any of `shot_window_s`, `shot_without_knob`, `grinder_host` and `update_check`: changes and saves them; they win over flags from then on.
+//! * `shot_without_knob` (experimental, so it may still change or go; off unless set, no flag): on an E64 WS, each Grind-by-Sync grind starts the shot by itself, from the next grind on. The grinder takes the result without a knob press, but only within 5 minutes of the grind.
 //! * `null` goes back to the start setting (the flag or environment variable, else the default).
 //! * `"grinder_host":""` removes the address (without a start address, the same as `null`).
 //! * Replies with the settings as in `/api/state`.
@@ -105,7 +107,7 @@
 //! ## GET /api/history
 //!
 //! * `shots`: the last 200 shots the grinder asked for, newest first, each with
-//!   * `outcome`: how it ended, `succeeded`, `aborted`, `failed` or `discarded` (a newer grind replaced it before a result came in, as a purge before the dose on an E65/E80 GbS; earlier builds saved these as `aborted`, and they stay so);
+//!   * `outcome`: how it ended, `succeeded`, `aborted`, `failed` or `discarded` (a newer grind replaced it before a result came in, as a purge before the dose on an E65/E80 GbS, or on an E64 WS with `shot_without_knob`; earlier builds saved these as `aborted`, and they stay so);
 //!   * `started_at` and `ended_at` (UTC, whole seconds; `ended_at` as the clock read when the shot ended, `started_at` counted back from it by the shot's length on a clock that does not jump);
 //!   * `running_ms`: how long it ran, from the grinder's request to its end, on that clock; for shots saved by earlier builds, `ended_at` less `started_at`;
 //!   * for each that succeeded, `time_ms` and `weight_g`, with `in_grinder_range` and `integration_id` as on `shot_reported` (`in_grinder_range` is `null` when the shot's window was not known, see `grinder.shot_range`; both are `null` on shots saved by earlier builds);
@@ -126,7 +128,7 @@
 //!
 //! * `grinder_grind_finished`: `result`, the grind's `target_weight_g`, `filter`, `raw`.
 //! * `grinder_shot_requested`: an E64 WS's `script_id`, an E65/E80's `target_time_ms`.
-//! * `shot_started`.
+//! * `shot_started`: `requested_by_grinder`; `without_knob`: whether it started with an E64 WS's grind (a knob press during that shot follows as `grinder_shot_requested`, without another `shot_started`); `human_action`: what to do now, in English.
 //! * `shot_reported`: `result` (`time_ms`, `weight_g`); `in_grinder_range`: whether the grinder adjusts from its time, by the window of the grinder's request (see `grinder.shot_range`), or `null` when that is not known; `integration_id`: the `id` of the integration that reported it, `null` when it was typed in the app or sent through this API.
 //! * `shot_aborted`: why, as `cause`, a fixed code to match on (`shot_aborted_by_user`, `shot_timed_out`, `grinder_shot_dropped`, … see `AbortCause`), and in English words as `reason`.
 //! * `shot_finished`: `missed_by_grinder`: `true` when an E64 WS did not fetch the result in time (it was off or its WiFi was away), so it does not adjust from it; for an E65/E80, see `grinder_result_expired` in `/api/state`.
@@ -975,6 +977,7 @@ mod tests {
 
     #[test]
     fn the_api_reference_has_the_current_numbers() {
+        use crate::protocol::machine::MAX_WITHOUT_KNOB;
         use crate::protocol::{
             E64_POLL_INTERVAL, GrinderRange, MAX_EXTRACTION_TIME_MS, MAX_FINISHING_HOLD,
             MAX_OFF_TARGET_MS, MAX_WIFI_SHOT_MS, MIN_EXTRACTION_TIME_MS, MIN_FINISHING_HOLD,
@@ -1021,6 +1024,7 @@ mod tests {
                 grouped(off),
                 grouped(MAX_WIFI_SHOT_MS)
             ),
+            format!("`shot_window_s` but at most {}", MAX_WITHOUT_KNOB.as_secs()),
             format!("the last {shots} shots the grinder asked for"),
             format!("`capacity` ({shots})"),
             format!("the server's last {lines} log lines"),
@@ -1050,6 +1054,11 @@ mod tests {
             ),
             range(28),
             range(20),
+            format!(
+                "but at most {}:{:02}",
+                MAX_WITHOUT_KNOB.as_secs() / 60,
+                MAX_WITHOUT_KNOB.as_secs() % 60
+            ),
             format!("| `--shot-window-s <s>` | {DEFAULT_SHOT_WINDOW_S} |"),
             format!("({MIN_SHOT_WINDOW_S} to {MAX_SHOT_WINDOW_S}, as in the app"),
             format!(

@@ -213,9 +213,10 @@
     return typeof v === "string" ? fill(v, vars) : english;
   }
   /** The grinder-family wording: `key.e64` or `key.wifi` when the catalog has
-   *  it, else `key`. */
-  function tv(key, vars) {
-    const k = key + (wifiSetup() ? ".wifi" : ".e64");
+   *  it, else `key`. `afterGrind`: an E64 WS shot that starts with the grind,
+   *  as on an E65/E80, and so in its words. */
+  function tv(key, vars, afterGrind) {
+    const k = key + (wifiSetup() || afterGrind ? ".wifi" : ".e64");
     return t(hasText(k) ? k : key, vars);
   }
   /** "A, B and C" in the current language. */
@@ -395,8 +396,12 @@
     const age = S && S.grinder ? S.grinder.last_poll_age_ms : null;
     return age != null && age < 6000;
   }
-  const windowS = () => (S && S.settings && S.settings.shot_window_s) || 0;
-  const windowLabel = () => clock(windowS() * 1000);
+  /** The shot window in seconds (0: no limit). `afterGrind`: for a shot that
+   *  starts with an E64 WS's grind, which the grinder takes only for a while. */
+  const windowS = (afterGrind) => (S && S.settings && S.settings[afterGrind ? "shot_without_knob_window_s" : "shot_window_s"]) || 0;
+  const windowLabel = (afterGrind) => clock(windowS(afterGrind) * 1000);
+  /** E64, experimental setting: a grind starts the shot, without the knob press. */
+  const withoutKnob = () => !wifiSetup() && !!(S && S.settings && S.settings.shot_without_knob);
   /** The shot times the grinder adjusts from, for its current or last
    *  request (`grinder.shot_range`: over min_ms, up to max_ms), or null
    *  before the state is in or while that is not known. */
@@ -527,7 +532,7 @@
    *  not before half of it. */
   function missedAfterS() {
     const due = (targets().t || 30) + 60;
-    const win = windowS();
+    const win = windowS(S.shot.without_knob);
     return win > 0 ? Math.min(due, Math.max(win - 30, win / 2)) : due;
   }
   // Integrations only report brews the grinder asked for.
@@ -548,10 +553,25 @@
   function endTime(ev) {
     return ev && seenAt.has(ev.seq) ? seenAt.get(ev.seq) : null;
   }
+  /** The knob press during a shot of flow() `f` that had started without it
+   *  (E64), or null. */
+  function pressedLater(f) {
+    const req = lastOf(["grinder_shot_requested"]);
+    return req && f.started && f.started.without_knob && req.seq > f.started.seq ? req : null;
+  }
+  /** Whether the shot of flow() `f`, or the next one while none is under way,
+   *  counts from an E64 WS's grind rather than from the knob press. */
+  function afterGrind(f) {
+    if (f.sc === "ready") return withoutKnob();
+    if (f.sc === "knob") return false;
+    if (f.sc === "running") return !!S.shot.without_knob;
+    return !!(f.started && f.started.without_knob) && !pressedLater(f);
+  }
   /** When the current (or last) brew started: from its event, else (its
    *  event is not in yet) counted back from the running timer. */
   function brewStart(f) {
-    if (f.started && seenAt.has(f.started.seq)) return seenAt.get(f.started.seq);
+    const ev = pressedLater(f) || f.started;
+    if (ev && seenAt.has(ev.seq)) return seenAt.get(ev.seq);
     return f.sc === "running" ? Date.now() - elapsedMs() : null;
   }
   const fresh = (ev) => { const t = endTime(ev); return t != null && Date.now() - t < FRESH_MS; };
@@ -986,6 +1006,7 @@
   /** The Start tab for plan `p`, as applyStart left the page's state. */
   function drawStart(p) {
     const { f, r, tg, sys, plan } = p;
+    const auto = afterGrind(f);
     renderHeader(sys);
     renderBanner(f, sys);
     plan.forEach(([tone, label], i) => setStep(i + 1, tone, label, ui.open === i + 1));
@@ -995,7 +1016,7 @@
     const s1 = $("s1-text"), m1 = $("s1-meta");
     if (f.sc === "ready") {
       // A line break in the text becomes one on the page.
-      const lines = tv("start.step1.ready").split("\n");
+      const lines = tv("start.step1.ready", null, auto).split("\n");
       s1.replaceChildren(...lines.flatMap((line, i) => (i ? [el("br"), line] : [line])));
       m1.textContent = recipe ? t("start.step1.lastRecipe", { recipe }) : "";
     } else if (f.sc === "knob") {
@@ -1003,32 +1024,33 @@
       m1.textContent = tg.w ? t("start.step1.target", { weight: t("unit.grams", { weight: gramsShort(tg.w) }) }) : "";
     } else {
       const at = brewStart(f);
-      s1.textContent = at ? tv("start.step1.at", { time: hhmmss(new Date(at)) }) : t("start.step1.ground");
+      s1.textContent = at ? tv("start.step1.at", { time: hhmmss(new Date(at)) }, auto) : t("start.step1.ground");
       m1.textContent = recipe ? t("start.step1.recipeTarget", { recipe }) : "";
     }
     m1.hidden = !m1.textContent;
 
     // Step 2
-    const win = windowS();
+    const win = windowS(auto);
     $("s2-ready").hidden = !(f.sc === "ready" || f.sc === "knob");
     if (!$("s2-ready").hidden) {
       const tail = r.manual ? t("start.step2.tail.manual") : t("start.step2.tail.auto", { n: r.live.length, names: theTitles(r.live) });
-      $("s2-ready").textContent = tv("start.step2.lead") + " "
-        + (win > 0 ? t("start.step2.window", { window: windowLabel(), tail }) : t("start.step2.noWindow", { tail }));
+      $("s2-ready").textContent = tv("start.step2.lead", null, auto) + " "
+        + (win > 0 ? t("start.step2.window", { window: windowLabel(auto), tail }) : t("start.step2.noWindow", { tail }));
     }
     $("s2-run").hidden = f.sc !== "running";
     if (f.sc === "running") {
-      $("s2-timer").setAttribute("aria-label", tv("start.step2.timer"));
+      $("s2-timer").setAttribute("aria-label", tv("start.step2.timer", null, auto));
       $("s2-info-btn").setAttribute("aria-expanded", String(ui.info));
       $("s2-info").hidden = !ui.info;
       $("s2-info").textContent = [
-        tv("start.step2.since"),
+        tv("start.step2.since", null, auto),
         r.manual || !S.shot.requested_by_grinder ? t("start.step2.info.manual") : cap(t("start.step2.info.auto", { n: r.live.length, names: theTitles(r.live) })),
-        win > 0 ? t("start.step2.info.limit", { window: windowLabel() }) : "",
+        win > 0 ? t(auto ? "start.step2.info.limitNoKnob" : "start.step2.info.limit", { window: windowLabel(auto) }) : "",
       ].filter(Boolean).join(" ");
-      const flush = $("s2-flush");
-      flush.hidden = !!S.shot.requested_by_grinder;
-      if (!flush.hidden) setText(flush, tv("start.step2.flush"));
+      // What the grinder makes of a shot it did not get a knob press for.
+      const grinderNote = $("s2-note");
+      grinderNote.hidden = !!S.shot.requested_by_grinder && !auto;
+      if (!grinderNote.hidden) setText(grinderNote, auto ? t("start.step2.noKnob") : tv("start.step2.flush"));
       // Whichever comes first wins: the shot typed in or an integration's.
       const note = r.manual && r.list.length ? cap(t("start.step2.failed", { n: r.list.length, names: theTitles(r.list) }))
         : ui.missed ? t("start.step2.missed", { n: r.live.length, names: theTitles(r.live) }) : "";
@@ -1057,7 +1079,8 @@
     }
     $("s2-error").hidden = f.sc !== "error";
     if (f.sc === "error") {
-      const timeout = f.cause === "shot_timed_out";
+      // No tip to raise the limit when the grinder's own ended the wait.
+      const timeout = f.cause === "shot_timed_out" && !(auto && win !== windowS());
       $("s2-err-title").textContent = errorTitle(f);
       $("s2-err-info-btn").hidden = !timeout;
       $("s2-err-info-btn").setAttribute("aria-expanded", String(ui.errInfo));
@@ -1177,7 +1200,7 @@
     if (!$("s2-run").hidden && !ui.missed && shotMissed(reporters())) { renderStart(); return; }
     const ms = elapsedMs();
     $("s2-timer").textContent = clock(ms, Math.floor);
-    const win = windowS() * 1000;
+    const win = windowS(S.shot.without_knob) * 1000;
     $("s2-left").hidden = !(win > 0);
     if (win > 0) $("s2-left").textContent = t("start.step2.left", { time: clock(win - ms, Math.ceil) });
   }
@@ -1827,7 +1850,9 @@
     $("set-window-row").hidden = false;
     renderWindow();
     renderFrom("set-window", "shot_window_s", (v) => (v === 0 ? t("settings.noLimit") : t("unit.minutes", { time: clock(v * 1000) })));
-    renderUpdateSetting();
+    for (const s of onOff) s.render();
+    // An E65/E80 starts the shot with the grind anyway.
+    $("set-knob-row").hidden = wifiSetup();
     // The grinder's address, in the form on the grinder card. Use start
     // setting only with a start address to go back to: without one it
     // would only remove the address.
@@ -2103,39 +2128,46 @@
     renderAll();
   }
 
-  // Update check: on or off, saved on the server like the settings above.
-  function renderUpdateSetting() {
-    const on = S.settings.update_check;
-    $("set-update-row").hidden = false;
-    for (const b of $("set-update").querySelectorAll("button")) b.setAttribute("aria-pressed", String((b.dataset.update === "on") === on));
-  }
-  let updateSaving = false;
-  /** Saves the update check: true, false, or null for the start setting;
-   *  true once saved. */
-  async function saveUpdateCheck(on) {
-    if (updateSaving || !S || !S.settings) return false;
-    updateSaving = true;
-    $("set-update").setAttribute("aria-busy", "true");
-    $("set-update-error").hidden = true;
-    try {
-      await putSettings({ update_check: on });
-      renderSettings();
-      tick();
-      return true;
-    } catch (x) {
-      setText($("set-update-error"), t("common.notSaved", { error: errorText(x) })); $("set-update-error").hidden = false;
-      return false;
-    } finally {
-      updateSaving = false;
-      $("set-update").removeAttribute("aria-busy");
+  // Settings that are on or off, saved on the server like the ones above.
+  const onOff = [];
+  /** The buttons in `id` for the setting `key`. Returns what saves it: true,
+   *  false, or null for the start setting; true once saved. */
+  function onOffSetting(id, key) {
+    const box = $(id), error = $(id + "-error");
+    const buttons = box.querySelectorAll("button");
+    let saving = false;
+    async function save(on) {
+      if (saving || !S || !S.settings) return false;
+      saving = true;
+      box.setAttribute("aria-busy", "true");
+      error.hidden = true;
+      try {
+        await putSettings({ [key]: on });
+        renderAll();
+        tick();
+        return true;
+      } catch (x) {
+        setText(error, t("common.notSaved", { error: errorText(x) })); error.hidden = false;
+        return false;
+      } finally {
+        saving = false;
+        box.removeAttribute("aria-busy");
+      }
     }
+    for (const b of buttons) {
+      b.addEventListener("click", () => {
+        const on = b.dataset.set === "on";
+        if (S && S.settings && S.settings[key] !== on) save(on);
+      });
+    }
+    onOff.push({ render() {
+      $(id + "-row").hidden = false;
+      for (const b of buttons) b.setAttribute("aria-pressed", String((b.dataset.set === "on") === S.settings[key]));
+    } });
+    return save;
   }
-  for (const b of $("set-update").querySelectorAll("button")) {
-    b.addEventListener("click", () => {
-      const on = b.dataset.update === "on";
-      if (S && S.settings && S.settings.update_check !== on) saveUpdateCheck(on);
-    });
-  }
+  onOffSetting("set-knob", "shot_without_knob");
+  const saveUpdateCheck = onOffSetting("set-update", "update_check");
   resetButton("set-update", () => saveUpdateCheck(null));
 
   // The grinder's address, in the form on the grinder card (its ⋮ menu

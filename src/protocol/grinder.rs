@@ -1,13 +1,14 @@
 //! What the E64 WS makes of a sequence of mako replies: a model of its brew
 //! state machine.
 //!
-//! The rule that matters: a shot only counts if the **grinder** started it.
+//! The rule that matters: a brew only counts if the **grinder** started it.
 //! After a Grind-by-Sync grind the grinder shows "Press grinder rotary knob to
 //! start brewing."; the knob press sets `Starting` and posts
 //! `/api/v2/scripts/execute {"ID":9}`. Only when the machine then enters
 //! `ACTIVE SERVING` is the brew an `Extraction`; a brew the machine starts on
 //! its own is treated as a `Flushing`. The result is taken on the change to
-//! `ACTIVE FINISHING`.
+//! `ACTIVE FINISHING`, also straight from `ON`: with no brew seen, there is
+//! no flush either, so that result counts without a knob press.
 
 use serde::Serialize;
 
