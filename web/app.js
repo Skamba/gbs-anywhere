@@ -1081,7 +1081,7 @@
     if (f.sc === "error") {
       const timeout = f.cause === "shot_timed_out";
       // Raising the limit doesn't help when the grinder's own ended the wait.
-      const grinderLimit = auto && win !== windowS();
+      const grinderLimit = auto && win !== windowS() && f.outcome && f.outcome.running_ms >= win * 1000;
       $("s2-err-title").textContent = errorTitle(f);
       $("s2-err-info-btn").hidden = !timeout;
       $("s2-err-info-btn").setAttribute("aria-expanded", String(ui.errInfo));

@@ -58,8 +58,7 @@ says which.
   are never reported, and a coffee already in the log at a knob press never
   counts for it. One the machine uploads only after the next knob press
   (the shot was typed in the app, timed out or was replaced by a newer grind
-  first) can still count for
-  that next one.
+  first) can still count for that next one.
 - **Rather missed than wrong.** If the cloud can't be reached at the knob
   press, the first look that works counts as the first; a shot already
   logged by then is not reported, so type it in the app. Coffees are told

@@ -1,5 +1,5 @@
-//! The task: after each knob press, connect to the scale, watch its
-//! readings for the shot, and let go again. A connected app keeps the scale
+//! The task: for each brew the grinder asks for, connect to the scale, watch
+//! its readings for the shot, and let go again. A connected app keeps the scale
 //! from switching itself off, so it is only connected while the grinder
 //! waits.
 
@@ -284,8 +284,9 @@ async fn watch(
     link.status.watching(settling());
     // Readings must keep coming: other messages don't count.
     let mut silent_from = tokio::time::Instant::now() + SILENCE;
-    // Coffee is running, for the brew before this one if a new one starts.
-    let mut pouring = false;
+    // Coffee may be running, for the brew before this one if a new one
+    // starts, until the weight is steady.
+    let mut pouring = !tare;
     let ended = loop {
         let text = tokio::select! {
             next = brews.next() => {
@@ -295,7 +296,7 @@ async fn watch(
                 // Pressed again, or ground again: a new brew. A shot still
                 // running is not its, so that one has to end first.
                 *brew = next;
-                detector = if std::mem::take(&mut pouring) {
+                detector = if pouring {
                     Detector::untared()
                 } else {
                     send_tare(&mut ws).await?;
@@ -331,7 +332,11 @@ async fn watch(
         };
         silent_from = tokio::time::Instant::now() + SILENCE;
         let progress = detector.push(r);
-        pouring = matches!(progress, Progress::Flowing { .. });
+        match progress {
+            Progress::Flowing { .. } => pouring = true,
+            Progress::Ready | Progress::Done(_) => pouring = false,
+            Progress::Settling => {}
+        }
         match progress {
             Progress::Settling => link.status.watching(settling()),
             Progress::Ready => link.status.watching(ready()),
@@ -427,30 +432,6 @@ mod tests {
     /// the firmware version, then readings: 150 g until a tare, 0 g after.
     /// Once `go` is set: an 18 s shot at 2 g/s all at once, then the cup's
     /// final weight.
-    #[tokio::test]
-    async fn a_grind_during_the_shot_does_not_get_the_rest_of_it() {
-        let (l, _, fake) = start().await;
-        l.server.with(|m, _| m.set_shot_without_knob(true));
-        let grind = || {
-            let result = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT": 36}"#).unwrap();
-            l.server.with(|m, now| m.on_grind_result(now, result));
-        };
-        let key = || l.status.snapshot().detail_key;
-        grind();
-        wait_for("the tare", || fake.tared.load(Ordering::SeqCst)).await;
-        // A slow shot: the scale could take its flow for a steady cup.
-        fake.slow.store(true, Ordering::SeqCst);
-        fake.pause.store(true, Ordering::SeqCst);
-        fake.go.store(true, Ordering::SeqCst);
-        wait_for("coffee", || key() == Some("half_decent.flowing")).await;
-        grind();
-        wait_for("the new brew", || key() == Some("half_decent.settling")).await;
-        fake.pause.store(false, Ordering::SeqCst);
-        wait_for("the end of the pour", || fake.poured.load(Ordering::SeqCst)).await;
-        wait_for("the next shot", || key() == Some("half_decent.ready")).await;
-        assert_eq!(l.status.snapshot().reports, 0);
-    }
-
     async fn fake_scale(listener: TcpListener, fake: Arc<Fake>) {
         loop {
             let (tcp, _) = listener.accept().await.unwrap();
@@ -564,6 +545,32 @@ mod tests {
         })
         .await;
         (l, host, fake)
+    }
+
+    #[tokio::test]
+    async fn a_grind_during_the_shot_does_not_get_the_rest_of_it() {
+        let (l, _, fake) = start().await;
+        l.server.with(|m, _| m.set_shot_without_knob(true));
+        let grind = || {
+            let result = GrindResult::parse(br#"{"SYNC_BEVERAGE_WEIGHT": 36}"#).unwrap();
+            l.server.with(|m, now| m.on_grind_result(now, result));
+        };
+        let key = || l.status.snapshot().detail_key;
+        grind();
+        wait_for("the tare", || fake.tared.load(Ordering::SeqCst)).await;
+        // A slow shot: the scale could take its flow for a steady cup.
+        fake.slow.store(true, Ordering::SeqCst);
+        fake.pause.store(true, Ordering::SeqCst);
+        fake.go.store(true, Ordering::SeqCst);
+        wait_for("coffee", || key() == Some("half_decent.flowing")).await;
+        grind();
+        wait_for("the new brew", || key() == Some("half_decent.settling")).await;
+        // And once more, before the weight is steady.
+        grind();
+        fake.pause.store(false, Ordering::SeqCst);
+        wait_for("the end of the pour", || fake.poured.load(Ordering::SeqCst)).await;
+        wait_for("the next shot", || key() == Some("half_decent.ready")).await;
+        assert_eq!(l.status.snapshot().reports, 0);
     }
 
     #[tokio::test]

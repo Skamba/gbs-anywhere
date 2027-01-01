@@ -11,7 +11,7 @@
 //!   | report_shot(time, weight)                -> the human's numbers
 //!   v
 //! Finishing (ACTIVE FINISHING, final time)     -> grinder takes the result here
-//!   | after `finishing_hold`, and for an E64 WS knob press once one of its
+//!   | after `finishing_hold`, and for an E64 WS once one of its
 //!   | polls has seen it (at most `UNSEEN_HOLD` longer)
 //!   v
 //! Ready (ON)
@@ -205,9 +205,9 @@ pub(crate) enum Phase {
         until: Instant,
         result: ShotResult,
         aborted: bool,
-        /// A result for an E64 WS knob press that none of its polls has
-        /// shown yet: the grinder takes it only from a poll that sees it,
-        /// so the hold lasts until one does, at most `UNSEEN_HOLD` longer.
+        /// A result for an E64 WS that none of its polls has shown yet: the
+        /// grinder takes it only from a poll that sees it, so the hold lasts
+        /// until one does, at most `UNSEEN_HOLD` longer.
         #[serde(skip)]
         unseen: bool,
         /// For the result of a shot without the knob press: when the grinder
@@ -520,8 +520,9 @@ impl Machine {
     }
 
     /// `POST /api/v2/brewratio` from the grinder. With
-    /// [`MachineConfig::shot_without_knob`] it starts the shot, and ends the
-    /// one before: a result still shown would count for the new grind.
+    /// [`MachineConfig::shot_without_knob`] it starts the shot. One before it
+    /// without the knob press ends, whatever the setting is now: its result
+    /// would count for the new grind.
     pub(crate) fn on_grind_result(&mut self, now: Instant, result: GrindResult) {
         self.tick(now);
         match self.phase {
@@ -1666,6 +1667,10 @@ mod tests {
         m.report_shot(t + S * 10, shot(5)).unwrap();
         assert!(polled(&mut m, &mut g, t + S * 10, t + S * 30).is_empty());
         let t = t + S * 30;
+        grind(&mut m, t);
+        m.report_shot(t + S * 30, shot(28)).unwrap();
+        assert!(polled(&mut m, &mut g, t + S * 30, t + S * 50).is_empty());
+        let t = t + S * 50;
         grind(&mut m, t);
         g.request_start();
         m.on_start_request(t + S * 5, Some(9));
